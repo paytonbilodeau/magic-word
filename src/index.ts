@@ -1,6 +1,7 @@
 import { channelAdmin, channelWebhook } from "./channels";
 import { agentRead } from "./agent";
 import { IG_HANDLE } from "./brand";
+import { connectUnified, saveInstagramConnection, withInstagram } from "./unified-login";
 import { clearCookie, isPhone, loginPage, ownerId, sessionCookie } from "./session";
 import { handleEcho } from "./autonomy";
 import { afterInbound } from "./fastpath";
@@ -41,9 +42,14 @@ async function handleMeta(req: Request, env: Env, ctx: ExecutionContext): Promis
   if (!(await verifySignature(env.META_APP_SECRET, raw, req.headers.get("X-Hub-Signature-256")))) {
     return new Response("bad signature", { status: 401 });
   }
-  await webhookSeen(env.DB, Date.now()); // so a silent webhook can be noticed (src/health.ts)
   const token = await getSetting(env.DB, "ig_token");
   const payload = JSON.parse(raw);
+  if (env.META_LOGIN_CONFIG_ID && Array.isArray(payload?.entry)) {
+    const account = await getSetting(env.DB, "ig_account_id");
+    payload.entry = payload.entry.filter((entry: { id?: string }) => account && entry.id === account);
+    if (!payload.entry.length) return new Response("ok");
+  }
+  await webhookSeen(env.DB, Date.now());
   for (const c of parseComments(payload)) await handleComment(env.DB, token, env.SKOOL_LINK, c, Date.now());
   const signals = flowSignals(payload);
   const touched = new Set<string>();
@@ -95,10 +101,10 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
     // A phone would bounce into Instagram's app at the consent screen: send it to the password form instead.
     if (pathname === "/auth/login" && isPhone(req)) return Response.redirect(`${url.origin}/login`, 302);
     // The state lives in this browser's own short-lived cookie: two sign-ins (phone + laptop) never trip each other.
-    const state = `${pathname === "/auth/login" ? "login:" : ""}${crypto.randomUUID()}`;
+    const state = `${pathname === "/auth/login" ? "login:" : ""}${env.META_LOGIN_CONFIG_ID ? "unified:" : ""}${crypto.randomUUID()}`;
     return new Response(null, {
       status: 302,
-      headers: { Location: authorizeUrl(env.META_IG_APP_ID, redirectUri, state), "Set-Cookie": `${STATE_COOKIE}=${state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=900` },
+      headers: { Location: authorizeUrl(env.META_IG_APP_ID, redirectUri, state, env.META_LOGIN_CONFIG_ID), "Set-Cookie": `${STATE_COOKIE}=${state}; Path=/auth; HttpOnly; Secure; SameSite=Lax; Max-Age=900` },
     });
   }
   // /auth/callback
@@ -112,52 +118,35 @@ async function handleAuth(req: Request, env: Env, pathname: string): Promise<Res
   const login = state.startsWith("login:");
   if (!login && (await role(req, env)) !== "admin") return new Response("Owner login required", { status: 403 });
   try {
-    const { token, userId } = await exchangeCode(env.META_IG_APP_ID, env.META_APP_SECRET, redirectUri, code.replace(/#_$/, ""));
-    if (login) {
-      // Compare Instagram account ids from /me: OAuth's user_id is app-scoped and arrives as a lossy JSON number.
-      const owner = await ownerId(env).catch(() => null);
-      const me = await graph<{ user_id: string; username?: string }>(`/me?fields=user_id,username`, { headers: { Authorization: `Bearer ${token}` } });
-      const who = me.user_id;
-      if (owner && who !== owner) return withCleared(loginPage("That Instagram account isn't the one this setter runs.", req));
-      // The very first sign-in on a fresh install claims it, so only the account it was set up for (brand.ts) may.
-      if (!owner && (me.username ?? "").toLowerCase() !== IG_HANDLE.toLowerCase()) {
-        return withCleared(loginPage(`This Magic Word is set up for @${IG_HANDLE}. Log in with that Instagram account.`, req));
+    const unified = state.startsWith(login ? "login:unified:" : "unified:");
+    if (unified !== Boolean(env.META_LOGIN_CONFIG_ID)) return withCleared(loginPage("The Meta login configuration changed. Sign in again.", req));
+    if (unified) {
+      await connectUnified(env.DB, env.META_IG_APP_ID, env.META_APP_SECRET, redirectUri, code, IG_HANDLE);
+    } else {
+      const { token, userId } = await exchangeCode(env.META_IG_APP_ID, env.META_APP_SECRET, redirectUri, code.replace(/#_$/, ""));
+      const me = await graph<{ username?: string; user_id: string }>("/me?fields=user_id,username", { headers: { Authorization: `Bearer ${token}` } });
+      if (!me.user_id) return withCleared(loginPage("Instagram could not confirm this account.", req));
+      const owner = await ownerId(env);
+      const primary = await getSetting(env.DB, "ig_user_id");
+      const matches = owner ? me.user_id === owner : me.username?.toLowerCase() === IG_HANDLE.toLowerCase();
+      if (!matches) {
+        if (!login && env.REVIEW_PASSWORD && owner && primary && primary !== userId) {
+          // The optional App Review tester never replaces the production owner.
+          await setSetting(env.DB, "review_ig_token", token);
+          return withCleared(Response.redirect(url.origin + "/admin", 303));
+        }
+        return withCleared(loginPage(owner ? "That Instagram account isn't the one this setter runs." : `This Magic Word is set up for @${IG_HANDLE}. Log in with that Instagram account.`, req));
       }
-      await setSetting(env.DB, "ig_token", token); // a fresh 60-day token is a free bonus of logging in
-      await setSetting(env.DB, "ig_token_at", String(Date.now()));
-      if (!owner) {
-        // ...and claiming it is connecting it: the same two steps /auth/start takes, so the first button a new owner
-        // sees is enough and their DMs and comments start arriving.
-        await setSetting(env.DB, "ig_account_id", who);
-        await setSetting(env.DB, "ig_user_id", userId);
-        await subscribe(token);
-      }
-      const ok = new Response(null, { status: 303, headers: { Location: `${url.origin}/admin/dashboard`, "Set-Cookie": await sessionCookie(env, Date.now()) } });
-      return withCleared(ok);
+      if (!login || !owner || (await getSetting(env.DB, "ig_login_mode")) === "unified") await subscribe(token);
+      await saveInstagramConnection(env.DB, token, me.user_id, userId);
     }
-    const primary = await getSetting(env.DB, "ig_user_id");
-    const me = await graph<{ username?: string; user_id: string }>("/me?fields=user_id,username", { headers: { Authorization: `Bearer ${token}` } });
-    if (!me.user_id) return withCleared(loginPage("Instagram could not confirm this account.", req));
-    const expectedHandle = me.username?.toLowerCase() === IG_HANDLE.toLowerCase();
-    if (!expectedHandle && !(env.REVIEW_PASSWORD && primary && primary !== userId)) {
-      return withCleared(loginPage(`This Magic Word is set up for @${IG_HANDLE}. Log in with that Instagram account.`, req));
-    }
-    if (primary && primary !== userId) {
-      if (!env.REVIEW_PASSWORD) return withCleared(loginPage("This Instagram account does not match the owner.", req));
-      // A second account (Meta's App Review tester) is shown in /admin but never replaces the live one.
-      await setSetting(env.DB, "review_ig_token", token);
-      return Response.redirect(`${url.origin}/admin`, 303);
-    }
-    await setSetting(env.DB, "ig_account_id", me.user_id);
-    await setSetting(env.DB, "ig_token", token);
-    await setSetting(env.DB, "ig_token_at", String(Date.now()));
-    await setSetting(env.DB, "ig_user_id", userId);
-    await subscribe(token);
+    const headers = new Headers({ Location: url.origin + (login ? "/admin/dashboard" : "/admin") });
+    if (login) headers.set("Set-Cookie", await sessionCookie(env, Date.now()));
+    return withCleared(new Response(null, { status: 303, headers }));
   } catch (e) {
     console.error("instagram login/connect failed:", e);
     return withCleared(loginPage(`Instagram didn't finish the sign-in (${String(e).slice(0, 120)}). Try again.`, req));
   }
-  return Response.redirect(`${url.origin}/admin`, 303);
 }
 
 // Meta calls these when the account removes the app or asks for its data to be deleted: drop the Instagram connection.
@@ -169,7 +158,7 @@ async function handleRevoke(req: Request, env: Env, pathname: string): Promise<R
   const owner = await getSetting(env.DB, "ig_user_id");
   const account = await getSetting(env.DB, "ig_account_id");
   if (who.user_id === owner || who.user_id === account) {
-    await env.DB.prepare(`DELETE FROM settings WHERE key IN ('ig_token','ig_token_at','ig_user_id','ig_account_id','review_ig_token')`).run();
+    await env.DB.prepare(`DELETE FROM settings WHERE key IN ('ig_token','ig_token_at','ig_user_id','ig_account_id','review_ig_token','ig_login_mode','page_id','page_token')`).run();
   }
   if (pathname === "/deauthorize") return new Response("ok");
   const code = crypto.randomUUID();
@@ -181,7 +170,7 @@ async function handleRevoke(req: Request, env: Env, pathname: string): Promise<R
 // gets a page that retries itself, everything else a 503 (Meta retries webhooks on a non-2xx).
 async function guarded(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   try {
-    return await route(req, env, ctx);
+    return await withInstagram(env, () => route(req, env, ctx));
   } catch (e) {
     const { pathname } = new URL(req.url);
     await logError(env.DB, "request", `${req.method} ${pathname}`, e);
@@ -285,13 +274,13 @@ export default {
   fetch: guarded,
 
   async queue(batch: MessageBatch<SendJob>, env: Env): Promise<void> {
-    await runSendJobs(await withSettings(env), batch.messages.map((m) => m.body));
+    await withInstagram(env, async () => runSendJobs(await withSettings(env), batch.messages.map((m) => m.body)));
     batch.ackAll();
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
-      withSettings(env).then((e) =>
+      withInstagram(env, () => withSettings(env).then((e) =>
         // Each step on its own: one failing never stops the rest, and five failures in a row text the owner.
         Promise.all([
           cronStep(e, "setter", Date.now(), () => tick(e, Date.now())),
@@ -306,7 +295,7 @@ export default {
           cronStep(e, "next post", Date.now(), async () => lockNextPost(e.DB, await getSetting(e.DB, "ig_token"), Date.now())), // a Next Post or Reel trigger finds its post
           cronStep(e, "health", Date.now(), () => checkHealth(e, Date.now())),
         ]),
-      ),
+      )),
     );
   },
 } satisfies ExportedHandler<Env, SendJob>;

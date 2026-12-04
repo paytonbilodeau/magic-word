@@ -1,17 +1,29 @@
 # SETUP.md: from this folder to a live Magic Word
 
-This guide provisions the Cloudflare version. If someone gave you the repository link and asked for AI setup, start with [the local agent setup](AGENTS.md).
+For an Instagram keyword and a first private reply, check Business Suite first. For Magic Word’s flow editor, MCP tools and delivery records, follow the Cloudflare setup below. To connect an AI client, start with [the agent setup instructions](AGENTS.md).
+
+## Instagram keyword replies in Meta Business Suite
+
+1. Open [Meta Business Suite](https://business.facebook.com/) and use its asset picker to select the combined **Facebook Page and linked Instagram profile**. Confirm the intended Instagram handle.
+2. Go to **Inbox → Automations → Comment to message**. Availability depends on the selected assets and account. If it is absent after checking the Page connection, continue with the hosted setup below.
+3. Choose **Instagram**, clear **Messenger**, and turn off the optional public reply for a private-only campaign. Enter the keyword and first private message, including the exact destination link. Check other active rules for the same keyword and audience in Business Suite, Magic Word and any connected messaging tool.
+4. Use a unique test keyword for initial setup. Saving an edit can turn an existing disabled rule **on** while its editor still shows **off**. After every save, reload the Automations **list** and check its switch. If it turned on unexpectedly, turn it off in the list immediately and reload to verify. Reopen the rule and check the saved channel, keyword, message and link. Make edits to common campaign keywords only while someone can verify the list immediately.
+5. With approval, enable the test rule and have a consenting second Instagram account comment the unique keyword on an eligible post. Confirm that one private reply arrives with the intended link. Turn the test rule off and verify the list switch. Enable the actual campaign only after the owner approves its keyword, message and audience.
+
+Business Suite runs and manages this rule directly. It needs no Meta developer enrollment, API key or Cloudflare Worker. Native deliveries bypass the Magic Word webhook and do not appear in its metrics. Keep only one overlapping rule active.
+
+## Host Magic Word on Cloudflare
 
 **If you're a person:** you don't need this page. Run `npm run setup` and follow it. The README has the short version.
 
-**If you're Claude (or another coding agent):** the user said "set this up". This page is your runbook. Assume they have never used a terminal: explain each step in a sentence of plain words before you do it, do everything you can yourself, and only hand them what needs their hands (signing in, clicking in Meta's dashboard, pasting a secret into `.env`). One thing at a time. Tick steps off in chat as they land.
+**If you're Claude (or another coding agent):** the user said "set this up". This page is your runbook. Assume they have never used a terminal: explain each step in plain words and use the browser for the dashboard settings. The owner can complete any sign-in, private secret entry or consent prompt. One thing at a time. Tick steps off in chat as they land.
 
 ## Rules
 
 - **`npm run setup` does the work.** Don't run wrangler commands by hand, don't edit `wrangler.jsonc` or `src/brand.ts` (they are built from `templates/` and `magic-word.config.json`), and don't re-implement its steps. If it stops, it says why and what to do; fix that and run it again. It always continues where it left off.
 - **Secrets never go in chat.** The user pastes them into `.env` themselves. Never `cat .env`, never read `MY-SETUP.md` aloud (it holds their console password): tell the user to open it.
 - **Never use `--replace`** unless the user says the existing Worker is an old Magic Word of theirs.
-- You can't answer the script's questions as it runs, so pass the answers as flags (below). Run by an agent, it never asks: it pauses, prints what it needs, and exits.
+- For noninteractive use, pass the answers as flags (below). Run by an agent, it never asks: it pauses, prints what it needs, and exits.
 
 ## 0. Before you start
 
@@ -47,53 +59,42 @@ If it pauses earlier:
 - **More than one Cloudflare account**: it lists them. Ask which, run again with `--account=<id>`.
 - **No workers.dev address yet** (brand-new Cloudflare accounts): they pick a subdomain once at dash.cloudflare.com → Workers & Pages. Then run setup again.
 - **A Worker with this name already exists**: ask whether it's an old Magic Word of theirs. If not, run again with `--name=magic-word-2`.
-- **Anything about their plan**: Workers Paid, $5 a month, at dash.cloudflare.com → Workers & Pages → Plans.
+- **Plan limits**: read the specific limit in Cloudflare before considering an upgrade. Continue on the free allocation when it supports the workload.
 
-## 3. The Meta app (the user clicks, you guide)
+## 3. Configure the Meta app
 
-Tell the user to open `MY-SETUP.md` in this folder: it has the 9 steps with their own addresses already filled in, to copy and paste. Walk them through one step at a time and wait for "done" after each. Their address is the `url` in `magic-word.config.json`, if you need to refer to it.
+Use the owner's signed-in browser when available. Open [Meta's app dashboard](https://developers.facebook.com/apps/), confirm the owner and look for an existing app for this installation. Check the login option that Meta shows in the Instagram use case.
 
-The steps, so you can answer questions (in every address, `<url>` is theirs):
+### Unified Login
 
-1. developers.facebook.com/apps, logged in with the Facebook account that manages the Instagram account. Register as a developer if asked.
-2. **Create app** → any name → use case **Other** → type **Business**.
-3. Add the **Instagram** product → **API setup with Instagram login**.
-4. Note the **Instagram app ID** and **Instagram app secret** on that page.
-5. **Configure webhooks**: callback URL `<url>/meta`, verify token from `MY-SETUP.md`. Verify and save, then switch on the fields `messages`, `messaging_postbacks`, `messaging_seen`, `messaging_referral`, `message_reactions`, `message_edit`, `comments`, `live_comments`.
-6. **Set up Instagram business login** (unfold that section first: the button does nothing while it's folded) → Business login settings: OAuth redirect URI `<url>/auth/callback`, deauthorize callback `<url>/deauthorize`, data deletion request URL `<url>/data-deletion`.
-7. **App settings → Basic**: app domain (the address without `https://`), privacy policy URL `<url>/privacy`, terms URL `<url>/terms`, data deletion callback `<url>/data-deletion`, a category, an app icon (`assets/icon.png` works). Save.
-8. **App roles → Roles**: add their Instagram account as an **Instagram tester**, then accept it in Instagram: Settings → Website permissions → Apps and websites → Tester invites.
-9. Switch the app from Development to **Live**. Meta may ask for a data use checkup or business details first. **App Review is not needed** for an account they own.
+1. Create or open the app for **Manage messaging & content on Instagram**. Select the business portfolio that owns the Instagram professional account. In Business settings, check that the account is linked to a Facebook Page in that portfolio.
+2. Customize the Instagram use case. Under **API setup with Unified login**, create a configuration from the template and save its numeric Configuration ID. Register the exact HTTPS redirect URI `<url>/auth/callback`.
+3. Enable `business_management` and `pages_show_list` in Permissions and features. In Facebook Login for Business → Configurations, select Pages and include both permissions plus `instagram_basic`, `instagram_manage_messages` and `instagram_manage_comments`.
+4. Under App settings → Basic, use the Worker hostname as the domain, `<url>/privacy` for privacy, `<url>/terms` for terms, and `<url>/data-deletion` for data deletion. Use `<url>/deauthorize` when a deauthorization callback is available. Record the App ID. Enter the matching App secret privately in `.env` under `META_APP_SECRET`.
+5. Add the Instagram account under App roles as an Instagram tester. Accept the invite in Instagram under Apps and websites → Tester invites. On the Instagram phone app, enable message access for connected tools. Complete the publishing or review steps shown for this app and its access level.
+6. Run the following command, replacing both placeholders with numeric IDs.
 
-Meta moves things around. If a label isn't where a step says, look for the nearest match on the same page before sending the user elsewhere.
-
-Then:
-
-- Have the user paste the **Instagram app secret** into `.env`, after `META_APP_SECRET=`, and say done.
-- Ask for the **Instagram app ID** (a number, not secret) and run:
-
-```bash
-npm run setup -- --app-id=<Instagram app ID>
+```sh
+npm run setup -- --login=unified --app-id=APP_ID --config-id=CONFIGURATION_ID
 ```
 
-It stores the secret, puts the final version live and pauses at "Connect your Instagram account".
+Setup checks the app's Instagram webhook and registers the callback if Meta permits it. If Meta requires dashboard setup, open **Configure webhooks**, select Instagram, enter `<url>/meta` and privately copy `META_VERIFY_TOKEN` from `.env`. Verify the callback and subscribe to `comments` and `messages`. The private setup sheet also lists the fields used by the other inbox features. Use a dedicated Meta app if its existing callback belongs to a different service.
+
+### Classic Instagram Login
+
+For an existing Meta app offering **API setup with Instagram login**, use its **Instagram app ID** and matching Instagram app secret. Set the webhook and fields in Meta, register `<url>/auth/callback`, configure the privacy and deletion URLs, and accept the Instagram tester invite. An existing installation with a saved Instagram app ID keeps this mode. For a fresh setup with an older app, run:
+
+```sh
+npm run setup -- --login=instagram --app-id=INSTAGRAM_APP_ID
+```
+
+Both modes use the private `MY-SETUP.md` for installation-specific URLs. After provisioning, `node scripts/setup.mjs instructions` refreshes that sheet locally. Keep credentials out of chat, source control and screenshots.
 
 ## 4. Connect Instagram
 
-Tell the user to, on a computer (the button isn't shown on phones):
+Open `<url>/login` on a computer and choose **Log in with Instagram**. For Unified Login, select the intended business portfolio, linked Page and Instagram account. For classic login, grant the permissions for the intended Instagram account. If already signed in as the console owner, choose **Connect Instagram**.
 
-1. Open `<url>/login` and click **Log in with Instagram**.
-2. Log in as the account they gave in step 1 and approve the three permissions. The first sign-in connects the account; any other Instagram account is turned away.
-
-If Instagram shows an error instead, it names the cause (the redirect URI from Meta step 6, or the tester invite from step 8). They can always get in with the password from `MY-SETUP.md` on the same page, then click **Connect Instagram** at the top left.
-
-Then run:
-
-```bash
-npm run check
-```
-
-Every line should have a ✓ except "Nothing has ever arrived from Instagram", which is next.
+Run `npm run check` and verify the Instagram handle, account subscription and webhook delivery. Unified Login also checks the linked Page. A responding Worker or authenticated AI client proves hosting or client access only. Use the delivery test below before announcing a keyword.
 
 ## 5. Prove it
 

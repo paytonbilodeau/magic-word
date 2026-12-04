@@ -2,7 +2,7 @@
 
 ## Codex, Claude Code and other local clients
 
-For automatic setup, run `npm ci` and `npm run setup:ai`. It verifies the offline example and registers installed Claude Code and Codex clients. To select one client, append `-- --client codex`, `claude`, `cursor` or `gemini` using the same flag. Cursor and Gemini preserve other entries in their user settings.
+For automatic setup, run `npm ci` and `npm run setup:ai`. This tests a fictional comment and registers Magic Word with installed Claude Code and Codex clients. To register a particular client, run `npm run setup:ai -- --client NAME`. Supported names include `codex`, `claude`, `cursor`, `gemini`, `antigravity` and `grok-build`.
 
 For manual setup, install project dependencies first. Replace the example script path with the absolute path to your checkout.
 
@@ -70,8 +70,11 @@ Use `tools/list` for the current names, argument schemas and effect annotations.
 | Claude Code and Codex | Give the agent the repository URL and ask for setup. The installer registers local stdio. | Open a fresh session and ask for Magic Word status. |
 | Cursor | Run `npm run setup:ai -- --client cursor`. The installer adds only the Magic Word entry to the user MCP config. | Enable the server in MCP settings and call `status`. [Cursor MCP](https://cursor.com/docs/mcp) |
 | Gemini CLI | Run `npm run setup:ai -- --client gemini`. The installer adds the same local server to Gemini user settings. | Open Gemini CLI, inspect the server with `/mcp` and ask for status. [Gemini MCP](https://geminicli.com/docs/tools/mcp-server/) |
-| Google Antigravity IDE | Run `npm run setup:ai -- --client json`. Add its `magic-word` server entry in Antigravity's custom MCP settings. | Refresh the configured servers and request status. [Antigravity MCP](https://antigravity.google/docs/ide-mcp) |
+| Google Antigravity | Run `npm run setup:ai -- --client antigravity`. The app, IDE and CLI share the global MCP config. | Run `agy mcp list` or refresh the app’s tool list. Request Magic Word status. [Antigravity MCP](https://antigravity.google/docs/mcp) |
+| Grok Build on your computer | Run `npm run setup:ai -- --client grok-build`. Grok Build reads the same local MCP configuration as Cursor. | Run `grok mcp list-tools magic-word` or open the editor’s MCP settings. [Grok Build MCP](https://docs.grok.com/build/agents-window/mcp) |
 | ChatGPT | Configure a custom MCP app with the public HTTPS URL and owner OAuth described above. Availability depends on workspace settings. | Complete OAuth and call `status`. |
 | Grok via the xAI API | Add a remote MCP object to the Responses API request's `tools`. Set `type` to `mcp`, `server_url` to your public `/mcp` endpoint and `server_label` to `magic_word`. Supply a private `headers.Authorization` bearer value at runtime. | Start with `allowed_tools: ["status"]` and inspect the result. The model API and remote host may incur costs. [xAI remote MCP](https://docs.x.ai/developers/tools/remote-mcp) |
 
 The acceptance suite uses the official MCP client over both transports. Each hosted assistant still needs its own account, authorization flow and connection test.
+
+An assistant with terminal access can also operate an installed Cloudflare deployment directly from the checkout. Run `node scripts/fc.mjs list` to find a flow and `node scripts/fc.mjs show ID` to read its draft, keyword, destination and counts. The hosted installer stores the owner credentials locally. Keep them there. These commands operate the Magic Word account; automations saved in Meta Business Suite are managed in its browser interface.

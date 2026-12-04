@@ -19,6 +19,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFil
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { appWebhook } from "./meta-webhook.mjs";
 
 process.umask(0o077);
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -134,6 +135,8 @@ const BLANK = {
   cloudflare_account_id: "",
   database_id: "",
   instagram_app_id: "",
+  login: "",
+  login_config_id: "",
   url: "",
 };
 // A copy of Magic Word from before this installer kept its settings inside wrangler.jsonc and src/brand.ts themselves.
@@ -150,6 +153,7 @@ function adopt() {
   c.cloudflare_account_id = fromW("account_id");
   c.database_id = fromW("database_id");
   c.instagram_app_id = fromW("META_IG_APP_ID");
+  c.login_config_id = fromW("META_LOGIN_CONFIG_ID");
   c.link = fromW("SKOOL_LINK");
   c.url = fromB("ORIGIN");
   c.instagram_handle = fromB("IG_HANDLE");
@@ -162,12 +166,17 @@ function adopt() {
   return c;
 }
 function readConfig() {
-  if (!existsSync(CONFIG)) return adopt();
-  try {
-    return { ...BLANK, ...JSON.parse(readFileSync(CONFIG, "utf8")) };
-  } catch (e) {
-    throw fail([`magic-word.config.json isn't valid JSON (${e.message}).`, "Fix the typo, or delete the file and run `npm run setup` again to answer the questions fresh."]);
-  }
+  let c;
+  if (existsSync(CONFIG)) {
+    try {
+      c = { ...BLANK, ...JSON.parse(readFileSync(CONFIG, "utf8")) };
+    } catch {
+      throw fail("Invalid magic-word.config.json. Correct its JSON syntax and run setup again.");
+    }
+  } else c = adopt();
+  // A configured install from before Unified Login has a classic Instagram app ID.
+  c.login ||= c.instagram_app_id && !c.login_config_id ? "instagram" : "unified";
+  return c;
 }
 function saveConfig(c) {
   writeFileSync(CONFIG, `${JSON.stringify(c, null, 2)}\n`);
@@ -218,7 +227,10 @@ function build(c) {
     .replace('"database_name": "magic-word"', `"database_name": ${ts(name)}`)
     .replaceAll('"queue": "magic-word-send"', `"queue": ${ts(`${name}-send`)}`);
   if (c.database_id) w = w.replace("REPLACE_D1_DATABASE_ID", c.database_id);
-  if (c.instagram_app_id) w = w.replace("REPLACE_INSTAGRAM_APP_ID", c.instagram_app_id);
+  // Keep the login button unavailable until Unified Login has both IDs, including during the first deploy.
+  const loginReady = c.login !== "unified" || /^\d{6,24}$/.test(c.login_config_id);
+  if (loginReady && c.instagram_app_id) w = w.replace("REPLACE_INSTAGRAM_APP_ID", c.instagram_app_id);
+  if (loginReady && c.login === "unified") w = w.replace('"META_LOGIN_CONFIG_ID": ""', `"META_LOGIN_CONFIG_ID": ${ts(c.login_config_id)}`);
   if (c.link) w = w.replace("https://REPLACE_YOUR_LINK", c.link);
   writeIfChanged(at("wrangler.jsonc"), `// BUILT by \`npm run setup\` from templates/wrangler.jsonc and magic-word.config.json. Edit those, not this file.\n${w}`);
 
@@ -259,7 +271,7 @@ const aiScriptReady = () => ["prompt.ts", "knowledge.ts"].every((f) => existsSyn
 const WRANGLER = at("node_modules", "wrangler", "bin", "wrangler.js");
 // Runs one wrangler command. Quiet by default (the output goes to .wrangler/setup.log); `show` hands it the terminal,
 // for the steps where Cloudflare needs to talk to you (logging in, picking a workers.dev address).
-function wrangler(wArgs, { show = false, input, timeout = 300_000 } = {}) {
+function wrangler(wArgs, { show = false, input, privateOutput = false, timeout = 300_000 } = {}) {
   const r = spawnSync(process.execPath, [WRANGLER, ...wArgs], {
     cwd: ROOT,
     encoding: "utf8",
@@ -270,7 +282,7 @@ function wrangler(wArgs, { show = false, input, timeout = 300_000 } = {}) {
     env: { ...process.env, WRANGLER_SEND_METRICS: "false", FORCE_COLOR: "0", NO_COLOR: "1" },
   });
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  if (!show) log(`wrangler ${wArgs.join(" ")}\nexit ${r.status}\n${out}`);
+  if (!show && !privateOutput) log(`wrangler ${wArgs.join(" ")}\nexit ${r.status}\n${out}`);
   return { ok: r.status === 0, out };
 }
 // The useful part of a wrangler error: its own message, without the banner and the log-file footer.
@@ -362,8 +374,8 @@ function ensureQueue(c) {
 }
 
 // One SQL statement against the database, as rows. Never printed.
-function sql(c, query) {
-  const r = wrangler(["d1", "execute", c.worker_name, LOCAL ? "--local" : "--remote", "--json", "--command", query]);
+function sql(c, query, { privateOutput = false } = {}) {
+  const r = wrangler(["d1", "execute", c.worker_name, LOCAL ? "--local" : "--remote", "--json", "--command", query], { privateOutput });
   if (!r.ok) return { ok: false, rows: [], out: r.out };
   try {
     const parsed = JSON.parse(r.out.slice(r.out.indexOf("[")));
@@ -427,8 +439,8 @@ function migrate(c) {
 function pushSecrets(c) {
   const env = readEnv();
   const values = Object.fromEntries(SECRET_NAMES.filter((k) => env[k]).map((k) => [k, env[k]]));
-  const r = wrangler(["secret", "bulk", "--name", c.worker_name], { input: JSON.stringify(values) });
-  if (!r.ok) throw fail(["Couldn't store your passwords and keys in the Worker:", `      ${reason(r.out)}`]);
+  const r = wrangler(["secret", "bulk", "--name", c.worker_name], { input: JSON.stringify(values), privateOutput: true });
+  if (!r.ok) throw fail("Cloudflare could not store the Worker secrets. Check Wrangler access to this Worker and run setup again.");
   ok(`Stored ${Object.keys(values).length} passwords and keys in the Worker ${dim("(encrypted; nobody can read them back)")}`);
 }
 
@@ -478,12 +490,15 @@ async function webhookAnswers(c) {
   return false;
 }
 function settings(c) {
-  const r = sql(c, `SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_token_at', 'ig_account_id', 'webhook_at', 'ig_profile')`);
+  const r = sql(c, `SELECT key, value FROM settings WHERE key IN ('ig_token', 'ig_account_id', 'webhook_at', 'page_id')`, { privateOutput: true });
   return r.ok ? Object.fromEntries(r.rows.map((x) => [x.key, x.value])) : null;
 }
-async function instagram(token, path) {
+async function instagram(c, s, path) {
+  const base = c.login === "unified" ? "https://graph.facebook.com" : "https://graph.instagram.com";
+  const account = c.login === "unified" ? s.ig_account_id : "me";
+  if (!account || (c.login === "unified" && !/^\d+$/.test(account))) return null;
   try {
-    const res = await fetch(`https://graph.instagram.com/v26.0${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${base}/v26.0/${account}${path}`, { headers: { Authorization: `Bearer ${s.ig_token}` }, signal: AbortSignal.timeout(15_000) });
     return await res.json();
   } catch {
     return null;
@@ -497,8 +512,29 @@ const ago = (ms) => {
 // ------------------------------------------------------------------------------------- your own page of instructions
 
 const WEBHOOK_FIELDS = ["messages", "messaging_postbacks", "messaging_seen", "messaging_referral", "message_reactions", "message_edit", "comments", "live_comments"];
+async function checkAppWebhook(c, configure = false) {
+  const env = readEnv();
+  return appWebhook({
+    appId: c.instagram_app_id, secret: env.META_APP_SECRET, callback: `${c.url}/meta`,
+    verifyToken: env.META_VERIFY_TOKEN, fields: WEBHOOK_FIELDS, configure,
+  });
+}
+const webhookHelp = (c, result) => result === "other"
+  ? "This app has an Instagram webhook pointing to another host. Keep its existing subscription and select a dedicated app for Magic Word."
+  : `Confirm the Instagram callback ${c.url}/meta and the comments and messages fields in Meta's dashboard. The verify token is in your private .env.`;
 function metaSteps(c) {
   const host = c.url.replace(/^https:\/\//, "");
+  if (c.login === "unified") return [
+    `1. Open https://developers.facebook.com/apps as the person who manages @${c.instagram_handle}. Complete developer enrollment if prompted. Open the existing app or create an app for **Manage messaging & content on Instagram** in the correct business portfolio.`,
+    `2. In Business settings → Accounts, confirm @${c.instagram_handle} is a professional account in that portfolio. Open its connected assets and verify its linked Facebook Page.`,
+    `3. Customize the Instagram use case → **API setup with Unified login** → **Create new configuration** → **Create from template**. Keep the numeric Configuration ID. Register \`${c.url}/auth/callback\` as a valid redirect URL.`,
+    `4. In Permissions and features, enable \`business_management\` and \`pages_show_list\`. In Facebook Login for Business → Configurations, select Pages and grant those permissions plus \`instagram_basic\`, \`instagram_manage_comments\` and \`instagram_manage_messages\`.`,
+    `5. Under App settings → Basic, obtain the App ID and App secret. Use \`${host}\` as the domain, \`${c.url}/privacy\` for privacy, \`${c.url}/terms\` for terms and \`${c.url}/data-deletion\` for data deletion. Use \`${c.url}/deauthorize\` if Meta offers a deauthorization callback.`,
+    `6. Setup registers the Instagram webhook when Meta permits it. For manual setup, select the Instagram object in the webhook settings, set the callback to \`${c.url}/meta\`, and enter the private META_VERIFY_TOKEN from .env. Verify and subscribe to ${WEBHOOK_FIELDS.join(", ")}.`,
+    `7. In App roles, add @${c.instagram_handle} as an Instagram tester. Accept the invite in Instagram's Apps and websites → Tester invites. In the Instagram phone app, allow connected tools to access messages.`,
+    `8. Complete any review, business verification or publishing requirements shown for your app and access level. Choose Publish when ready for real events.`,
+    `9. Put the App secret into META_APP_SECRET in .env. Run \`npm run setup -- --login=unified --app-id=<APP_ID> --config-id=<CONFIG_ID>\`, replacing the IDs. At login, share the intended portfolio, its linked Page and @${c.instagram_handle}.`,
+  ];
   return [
     `1. Open https://developers.facebook.com/apps and log in with the Facebook account that manages your Instagram. If it asks you to register as a developer, say yes (free).`,
     `2. Click **Create app**. Name it anything (for example "Magic Word"). When it asks what the app is for, choose **Other**, then the type **Business**.`,
@@ -508,7 +544,7 @@ function metaSteps(c) {
     `6. Under **Set up Instagram business login** (open that section first, the button does nothing while it's folded), click **Business login settings** and paste:\n   - OAuth redirect URI: \`${c.url}/auth/callback\`\n   - Deauthorize callback URL: \`${c.url}/deauthorize\`\n   - Data deletion request URL: \`${c.url}/data-deletion\``,
     `7. In the left menu open **App settings → Basic** and fill in, then **Save changes**:\n   - App domains: \`${host}\`\n   - Privacy policy URL: \`${c.url}/privacy\`\n   - Terms of service URL: \`${c.url}/terms\`\n   - User data deletion → Data deletion callback URL: \`${c.url}/data-deletion\`\n   - Category: any that fits (for example Business and pages)\n   - App icon: any square picture (assets/icon.png in this folder works)`,
     `8. In the left menu open **App roles → Roles**, click **Add people**, choose **Instagram tester** and add @${c.instagram_handle}. Then, in the Instagram app or on instagram.com: **Settings → Website permissions → Apps and websites → Tester invites → Accept**.`,
-    `9. At the top of the app's page, switch **App mode** from Development to **Live**. (If Meta asks for a "data use checkup" or business details first, fill those in. You do **not** need App Review for your own account.)`,
+    `9. At the top of the app's page, switch **App mode** from Development to **Live**. (If Meta asks for a "data use checkup" or business details first, fill those in. Complete the requirements Meta shows for your access level.)`,
   ];
 }
 function writeSheet(c) {
@@ -531,12 +567,12 @@ Paste the values exactly as they are here.
 
 ${metaSteps(c).join("\n\n")}
 
-When that's done, run \`npm run setup\` again: it asks for the Instagram app ID and secret, then finishes on its own.
+Run \`npm run setup\` to enter ${c.login === "unified" ? "the App ID, App secret and Configuration ID" : "the Instagram app ID and secret"}.
 
 ## Connect your Instagram account (after the Meta app)
 
 1. On a computer, open ${c.url}/login and click **Log in with Instagram**.
-2. Log in as @${c.instagram_handle} and approve the three permissions. That connects your account.
+2. ${c.login === "unified" ? `Select the business portfolio, its linked Facebook Page and @${c.instagram_handle} on Meta’s sharing screen.` : `Log in as @${c.instagram_handle} and approve its requested permissions.`}
 3. Run \`npm run check\`: it tells you whether everything is working.
 
 If the button gives an error, log in with the password instead and click **Connect Instagram** at the top left.
@@ -547,14 +583,19 @@ If the button gives an error, log in with the password instead and click **Conne
 - \`npm run update\`: get the newest version of Magic Word.
 - Your settings: \`magic-word.config.json\`. Your passwords and keys: \`.env\`. Change either, then run \`npm run setup\`.
 `;
-  writeFileSync(SHEET, text);
+  writeFileSync(SHEET, text, { mode: 0o600 });
+  if (process.platform !== "win32") chmodSync(SHEET, 0o600);
 }
 
 // ----------------------------------------------------------------------------------------------------------- setup
 
 async function basics(c) {
-  const given = { instagram_handle: flag("handle"), business_name: flag("business"), contact_email: flag("email"), website: flag("website"), link: flag("link"), worker_name: flag("name"), instagram_app_id: flag("app-id") };
+  const given = { instagram_handle: flag("handle"), business_name: flag("business"), contact_email: flag("email"), website: flag("website"), link: flag("link"), worker_name: flag("name"), instagram_app_id: flag("app-id"), login_config_id: flag("config-id"), login: flag("login") };
   for (const [k, v] of Object.entries(given)) if (v && v !== "true") c[k] = v;
+  if (!["instagram", "unified"].includes(c.login)) throw fail("Choose --login=unified or --login=instagram.");
+  if (c.instagram_app_id && !/^\d{6,24}$/.test(c.instagram_app_id)) throw fail("The App ID must contain only digits.");
+  if (c.login_config_id && !/^\d{6,24}$/.test(c.login_config_id)) throw fail("The Configuration ID must contain only digits.");
+  if (flag("config-id") && c.login === "instagram") throw fail("A Configuration ID requires --login=unified.");
   const need = ["instagram_handle", "business_name", "contact_email"].filter((k) => !c[k]);
   if (need.length && !TTY) {
     throw waitFor([
@@ -586,24 +627,30 @@ async function basics(c) {
 
 async function metaApp(c) {
   const env = readEnv();
-  if (c.instagram_app_id && env.META_APP_SECRET) return true;
-  say("  Instagram only lets an app send DMs for you if you register that app with Meta. It's free and takes about 15 minutes.");
-  say(`  Every click, with your own addresses already filled in, is in ${bold("MY-SETUP.md")} in this folder. Open it and follow the 9 steps.`);
+  const unified = c.login === "unified";
+  if (c.instagram_app_id && env.META_APP_SECRET && (!unified || c.login_config_id)) return true;
+  const n = metaSteps(c).length;
+  say("  Instagram only lets an app send DMs for you if you register that app with Meta. Meta displays any enrollment or review steps for your account.");
+  say(`  Your account-specific settings are in ${bold("MY-SETUP.md")} in this folder. Open it and follow the ${n} steps.`);
+  info("A browser-capable AI can complete the dashboard setup. Enter credentials and approve access when Meta prompts you.");
   say();
   if (!TTY) {
     throw waitFor([
-      "Waiting on the Meta app. When the 9 steps in MY-SETUP.md are done:",
-      "  1. Put the Instagram app secret in .env on the line META_APP_SECRET=  (never in chat)",
-      "  2. Run: npm run setup -- --app-id=<the Instagram app ID>",
+      `Waiting on the Meta app. When the ${n} steps in MY-SETUP.md are done:`,
+      ...(unified
+        ? ["  1. Put the App secret (App settings → Basic) in .env on the line META_APP_SECRET=  (never in chat)", "  2. Run: npm run setup -- --app-id=<the App ID> --config-id=<the Configuration ID>"]
+        : ["  1. Put the Instagram app secret in .env on the line META_APP_SECRET=  (never in chat)", "  2. Run: npm run setup -- --app-id=<the Instagram app ID>"]),
     ]);
   }
   openInBrowser("https://developers.facebook.com/apps");
-  const ready = await ask("Type " + bold("done") + " when you've finished the 9 steps, or " + bold("later") + " to stop here and come back.", { check: (v) => (/^(done|later)$/i.test(v) ? null : "Type done or later.") });
+  const ready = await ask("Type " + bold("done") + ` when you've finished the ${n} steps, or ` + bold("later") + " to stop here and come back.", { check: (v) => (/^(done|later)$/i.test(v) ? null : "Type done or later.") });
   if (/later/i.test(ready)) throw waitFor(["No problem. When the Meta app is done, run `npm run setup` again: it continues from here."]);
-  if (!c.instagram_app_id) c.instagram_app_id = await ask("Paste the " + bold("Instagram app ID") + " (a long number).", { check: (v) => (/^\d{8,20}$/.test(v) ? null : "The Instagram app ID is only digits. It's on Instagram → API setup with Instagram login.") });
+  const id = unified ? "App ID" : "Instagram app ID", secretName = unified ? "App secret" : "Instagram app secret";
+  if (!c.instagram_app_id) c.instagram_app_id = await ask("Paste the " + bold(id) + " (a long number).", { check: (v) => (/^\d{8,20}$/.test(v) ? null : `The ${id} is only digits. It's on ${unified ? "App settings → Basic" : "Instagram → API setup with Instagram login"}.`) });
+  if (unified && !c.login_config_id) c.login_config_id = await ask("Paste the " + bold("Configuration ID") + " from the Unified Login configuration (a long number).", { check: (v) => (/^\d{6,24}$/.test(v) ? null : "The Configuration ID is only digits. It's under API setup with Unified login → 1. Configure your app.") });
   if (!env.META_APP_SECRET) {
-    const secret = await askHidden("Paste the " + bold("Instagram app secret") + " (it stays hidden as you paste), then press Enter.");
-    if (!/^[0-9a-f]{20,64}$/i.test(secret)) throw fail(["That doesn't look like an Instagram app secret (letters a-f and numbers, about 32 long).", "Run `npm run setup` again and paste the one behind **Show** next to the Instagram app ID."]);
+    const secret = await askHidden("Paste the " + bold(secretName) + " (it stays hidden as you paste), then press Enter.");
+    if (!/^[0-9a-f]{20,64}$/i.test(secret)) throw fail([`That doesn't look like an ${secretName} (letters a-f and numbers, about 32 long).`, `Run \`npm run setup\` again and paste the one behind **Show** next to the ${id}.`]);
     setEnv("META_APP_SECRET", secret);
   }
   saveConfig(c);
@@ -615,25 +662,27 @@ async function connectInstagram(c) {
   let s = settings(c);
   if (!s?.ig_token) {
     say(`  Last step. On this computer, open ${bold(`${c.url}/login`)}`);
-    say(`  Click ${bold("Log in with Instagram")}, log in as @${c.instagram_handle} and approve the three permissions.`);
+    say(`  Click ${bold("Log in with Instagram")} and share ${c.login === "unified" ? "the business portfolio, its linked Facebook Page and " : ""}@${c.instagram_handle}.`);
     if (!TTY) throw waitFor(["Waiting on you to connect Instagram (see above). Then run `npm run check`."]);
     openInBrowser(`${c.url}/login`);
     await enter("When Instagram is connected, come back here.");
     s = settings(c);
-    if (!s?.ig_token) throw waitFor(["Instagram isn't connected yet.", `Open ${c.url}/login, click Log in with Instagram, then run \`npm run check\`. If Instagram shows an error there, step 6 or 8 in MY-SETUP.md is the usual cause.`]);
+    if (!s?.ig_token) throw waitFor(["Instagram isn't connected yet.", `Open ${c.url}/login, click Log in with Instagram, then run \`npm run check\`. If Instagram shows an error there, check the redirect URL, shared assets and tester invite in MY-SETUP.md.`]);
   }
-  const me = await instagram(s.ig_token, "/me?fields=username");
-  ok(`Instagram is connected${me?.username ? ` as @${me.username}` : ""}`);
-  if (s.webhook_at) return ok(`Instagram is sending Magic Word your messages (last one ${ago(Number(s.webhook_at))})`);
-  if (!TTY) return warn("No message has arrived from Instagram yet. Send your account a DM from another account, then run `npm run check`.");
+  const me = await instagram(c, s, "?fields=username");
+  if (!me?.username || me.username.toLowerCase() !== c.instagram_handle.toLowerCase()) throw waitFor([`Could not verify @${c.instagram_handle} with Meta. Reconnect at ${c.url}/auth/start.`]);
+  if (c.login === "unified" && !s.page_id) throw waitFor([`Reconnect at ${c.url}/auth/start and share your Instagram account's linked Facebook Page.`]);
+  ok(`Instagram is connected as @${me.username}`);
+  if (s.webhook_at) return ok(`Last Instagram webhook event received ${ago(Number(s.webhook_at))}`);
+  if (!TTY) throw waitFor(["No event has arrived from Instagram yet. Send your account a DM from a consenting test account, then run `npm run check`."]);
   say("  Now the real test: from " + bold("another") + " Instagram account (a friend's, or a spare), send your account a DM.");
   await enter("Sent it?");
   for (let i = 0; i < 12; i++) {
     if (settings(c)?.webhook_at) return ok("It arrived. Open the Inbox in your console: the message is there.");
     await new Promise((res) => setTimeout(res, 5000));
   }
-  warn("Nothing arrived in the last minute. The usual causes: the Meta app isn't Live (step 9), or the webhook wasn't saved (step 5).");
-  info("Fix that in MY-SETUP.md, send another DM, then run `npm run check`.");
+  warn("Nothing arrived in the last minute. Check the app publication, Instagram webhook fields and tester invite in MY-SETUP.md.");
+  throw waitFor(["After checking those settings, retry from your test account and run `npm run check`."]);
 }
 
 async function setup() {
@@ -708,14 +757,20 @@ async function setup() {
   if (await webhookAnswers(c)) ok("It answers Instagram's webhook check");
   else warn("It isn't answering the webhook check yet. A new workers.dev address can take a few minutes: run `npm run check` shortly.");
 
-  step("The Meta app", "The part only you can do: a few screens on Meta's developer site.");
+  step("The Meta app", "Configure the app on Meta’s developer site.");
   await metaApp(c);
   pushSecrets(c);
   const left = placeholders();
   if (left.length) throw fail(["Something is still not filled in:", ...left.map((l) => `  ${l}`)]);
   await deploy(c, "final deploy");
   writeSheet(c);
-  ok("Meta app connected to Magic Word");
+  ok("Meta app credentials deployed");
+  if (c.login === "unified") {
+    const result = await checkAppWebhook(c, true);
+    if (result === "ready") ok("Meta lists the Instagram webhook at this Worker");
+    else if (result === "other") throw waitFor([webhookHelp(c, result)]);
+    else warn(webhookHelp(c, result));
+  }
 
   step("Connect your Instagram account");
   await connectInstagram(c);
@@ -778,22 +833,33 @@ async function check() {
   else if (pending.length) no(`The database is ${pending.length} change${pending.length === 1 ? "" : "s"} behind this folder`, "Run `npm run update`.");
   else ok("Database is up to date");
 
+  if (c.login === "unified" && c.instagram_app_id && env.META_APP_SECRET) {
+    const result = await checkAppWebhook(c);
+    if (result === "ready") ok("Meta lists this Worker's Instagram webhook and fields");
+    else if (result === "other" || result === "missing") no("Meta's app webhook does not match this Worker", webhookHelp(c, result));
+    else no("Could not verify the Instagram app webhook through the API", webhookHelp(c, result));
+  }
   const s = settings(c);
   if (!s?.ig_token) {
     no("Instagram isn't connected", `Open ${c.url}/login on a computer and click Log in with Instagram.`);
     return done(problems);
   }
-  const me = await instagram(s.ig_token, "/me?fields=username");
-  if (me?.username) ok(`Instagram connected as @${me.username}`);
+  const me = await instagram(c, s, "?fields=username");
+  if (me?.username?.toLowerCase() === c.instagram_handle.toLowerCase()) ok(`Instagram connected as @${me.username}`);
+  else if (me?.username) no("A different Instagram account is connected", `Reconnect @${c.instagram_handle} at ${c.url}/auth/start.`);
   else no("Instagram refused the saved login", `It expired or was revoked. Open ${c.url}/auth/start and approve again.`);
 
-  const subs = await instagram(s.ig_token, "/me/subscribed_apps");
-  const fields = subs?.data?.[0]?.subscribed_fields ?? [];
+  if (c.login === "unified") {
+    if (s.page_id) ok("Linked Facebook Page shared with Magic Word");
+    else no("Linked Facebook Page missing", `Reconnect at ${c.url}/auth/start and share the linked Page.`);
+  }
+  const subs = await instagram(c, s, "/subscribed_apps");
+  const fields = subs?.data?.find((app) => String(app.id) === c.instagram_app_id)?.subscribed_fields ?? [];
   if (fields.includes("messages") && fields.includes("comments")) ok("Subscribed to your DMs and comments");
-  else if (subs) no("Instagram isn't set to send your DMs and comments here", `Open ${c.url}/auth/start and approve again: that switches them on.`);
+  else no("Could not verify this app is subscribed to DMs and comments", `Open ${c.url}/auth/start and approve again: that switches them on.`);
 
   if (!s.webhook_at) {
-    no("Nothing has ever arrived from Instagram", "Send your account a DM from another account. Still nothing? The Meta app isn't Live (step 9 in MY-SETUP.md) or its webhook wasn't saved (step 5).");
+    no("Nothing has ever arrived from Instagram", "Send your account a DM from another account. Still nothing? Check app publication, tester access and webhook settings in MY-SETUP.md.");
   } else if (Date.now() - Number(s.webhook_at) > 24 * 3600_000) {
     warn(`Nothing has arrived from Instagram since ${ago(Number(s.webhook_at))}`);
     info("Fine on a quiet account. If people did message you, check the Meta app is still Live and its webhook still points at your address.");
@@ -845,6 +911,11 @@ try {
     // Runs after every `npm install`: makes sure the built files exist, so tests, typecheck and the preview work on a
     // fresh copy. Never asks anything, never touches the network.
     build(readConfig());
+  } else if (MODE === "instructions") {
+    const c = readConfig();
+    if (!c.url || !existsSync(ENV_FILE)) throw fail("Run npm run setup to provision the Worker first.");
+    writeSheet(c);
+    ok(`Updated MY-SETUP.md for ${c.login} login. No deployment or account change.`);
   } else {
     if (!existsSync(WRANGLER)) {
       say("Installing Magic Word's tools (about a minute, once)…");

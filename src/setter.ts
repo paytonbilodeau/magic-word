@@ -41,6 +41,7 @@ export interface Env {
   REPLY_DELAY_MAX_S: string;
   TRANSPORT: string; // "meta" | "manychat"
   META_IG_APP_ID: string;
+  META_LOGIN_CONFIG_ID?: string; // Facebook Login for Business configuration, if selected
   META_APP_SECRET: string; // Instagram app secret (API setup with Instagram login)
   META_VERIFY_TOKEN: string;
   SKOOL_AUTH_TOKEN?: string;
@@ -305,6 +306,7 @@ async function keepTokenFresh(env: Env, now: number): Promise<void> {
   const token = await db.getSetting(env.DB, "ig_token");
   const at = Number((await db.getSetting(env.DB, "ig_token_at")) ?? 0);
   if (!token || now - at < TOKEN_REFRESH_MS) return;
+  if ((await db.getSetting(env.DB, "ig_login_mode")) === "unified") return;
   await db.setSetting(env.DB, "ig_token", await refreshToken(token));
   await db.setSetting(env.DB, "ig_token_at", String(now));
 }

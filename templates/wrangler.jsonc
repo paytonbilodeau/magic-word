@@ -31,10 +31,11 @@
     "TRANSPORT": "meta",
     // Autopilot sends look typed: seen, typing dots, a pause sized to each bubble (src/setter.ts deliver).
     "TYPING": "true",
-    // Meta dashboard → your app → Instagram → API setup with Instagram login → "Instagram app ID" (setup asks for it).
-    "META_IG_APP_ID": "REPLACE_INSTAGRAM_APP_ID"
+    // Unified Login uses the Meta App ID; classic Instagram Login uses the Instagram app ID.
+    "META_IG_APP_ID": "REPLACE_INSTAGRAM_APP_ID",
+    "META_LOGIN_CONFIG_ID": ""
   }
   // Passwords and keys never go in this file. They live in .env, and `npm run setup` stores them encrypted in the
-  // Worker: INBOUND_SECRET, ADMIN_PASSWORD, META_VERIFY_TOKEN, META_APP_SECRET (Instagram app secret); optional
+  // Worker: INBOUND_SECRET, ADMIN_PASSWORD, META_VERIFY_TOKEN, META_APP_SECRET (secret matching the configured app ID); optional
   // ANTHROPIC_API_KEY (the AI, reading photos), ALERT_TOPIC, SKOOL_AUTH_TOKEN, REVIEW_PASSWORD, MANYCHAT_API_KEY.
 }

@@ -3,7 +3,7 @@
 
 import type { MessageUpdate, Part } from "./attachments";
 
-const GRAPH = "https://graph.instagram.com/v26.0";
+import { instagramRequest, webhookMessageId } from "./unified-login";
 export const SCOPES = "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments";
 
 export async function hmacHex(secret: string, body: string): Promise<string> {
@@ -251,7 +251,7 @@ export interface MetaComment {
 
 interface RawChange {
   field?: string;
-  value?: { id?: string; text?: string; from?: { id?: string; username?: string }; media?: { id?: string } };
+  value?: { id?: string; comment_id?: string; text?: string; from?: { id?: string; username?: string }; media?: { id?: string } };
 }
 
 // "comments" and "live_comments" webhook changes. Skips the account's own comments (including our public replies).
@@ -262,9 +262,10 @@ export function parseComments(payload: unknown): MetaComment[] {
   for (const entry of p.entry) {
     for (const ch of entry.changes ?? []) {
       const v = ch.value;
-      if ((ch.field !== "comments" && ch.field !== "live_comments") || !v?.id || !v.from?.id || !v.text) continue;
+      const id = v?.id ?? v?.comment_id;
+      if ((ch.field !== "comments" && ch.field !== "live_comments") || !id || !v?.from?.id || !v.text) continue;
       if (v.from.id === entry.id) continue;
-      out.push({ ...(entry.time && Number.isFinite(entry.time) ? {occurred_at:entry.time < 1e12 ? entry.time*1000 : entry.time} : {}), ...(ch.field === "live_comments" ? {live:true} : {}), comment_id: v.id, lead_id: v.from.id, username: v.from.username ?? null, media_id: v.media?.id ?? null, text: v.text });
+      out.push({ ...(entry.time && Number.isFinite(entry.time) ? {occurred_at:entry.time < 1e12 ? entry.time*1000 : entry.time} : {}), ...(ch.field === "live_comments" ? {live:true} : {}), comment_id: id, lead_id: v.from.id, username: v.from.username ?? null, media_id: v.media?.id ?? null, text: v.text });
     }
   }
   return out;
@@ -281,12 +282,14 @@ export class GraphRefusal extends Error {
 
 export async function graph<T>(path: string, init?: RequestInit): Promise<T> {
   const sending = init?.method === "POST" && path === "/me/messages";
+  const route = await instagramRequest(path, init);
   let res: Response;
-  try { res = await fetch(`${GRAPH}${path}`, init); }
+  try { res = await fetch(route.url, { ...route.init, redirect: "manual" }); }
   catch (e) { if (sending) throw new UncertainDelivery(); throw e; }
   if (sending && res.status >= 500) throw new UncertainDelivery();
-  const body = (await res.json().catch(() => ({}))) as T & { error?: { message?: string; code?: number } };
+  const body = (await res.json().catch(() => ({}))) as T & { message_id?: string; error?: { message?: string; code?: number } };
   if (!res.ok || body.error) throw new GraphRefusal(res.status, body.error?.code, body.error?.message ?? "request failed");
+  if (route.viaPage && body.message_id) body.message_id = webhookMessageId(body.message_id);
   return body;
 }
 
@@ -384,7 +387,8 @@ export async function fetchAccount(token: string): Promise<Account> {
   return graph<Account>(`/me?fields=username,name,profile_picture_url`, { headers: { Authorization: `Bearer ${token}` } });
 }
 
-export function authorizeUrl(appId: string, redirectUri: string, state: string): string {
+export function authorizeUrl(appId: string, redirectUri: string, state: string, configId?: string): string {
+  if (configId) return "https://www.facebook.com/dialog/oauth?" + new URLSearchParams({ client_id: appId, config_id: configId, redirect_uri: redirectUri, response_type: "code", state });
   const q = new URLSearchParams({ client_id: appId, redirect_uri: redirectUri, response_type: "code", scope: SCOPES, state });
   return `https://www.instagram.com/oauth/authorize?${q}`;
 }

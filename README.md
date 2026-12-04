@@ -12,6 +12,10 @@ Give your coding assistant this prompt:
 
 Claude Code, Codex and other assistants with terminal access can follow the [agent setup instructions](AGENTS.md). The installer connects the tools and runs a sample comment through the automation. You can try everything in the example before choosing a host or signing in to Instagram.
 
+## One keyword and one private reply
+
+Some linked Instagram professional accounts have **Comment to message** in Meta Business Suite. It can send a private message containing your link when someone comments a keyword. If your account has this option, a browser-capable assistant can prepare the rule without a developer app, API keys or hosting. You manage the rule and its inbox in Business Suite. Its deliveries do not appear in Magic Word’s metrics. [Set up the Business Suite rule](SETUP.md#instagram-keyword-replies-in-meta-business-suite).
+
 ## Try it locally
 
 Install Node.js 24 or 26 and Git, then run:
@@ -56,7 +60,7 @@ The [MCP guide](docs/MCP.md) covers desktop clients, remote HTTPS, owner authent
 | Agent tools | Draft and publish flows, simulate matching comments, inspect contacts, save fields, handle inbox replies, manage settings and review receipts |
 | Hosting | Node + SQLite on your hardware or VPS, or a Worker with D1 in your Cloudflare account. The Worker serves the console and authenticated MCP at the same HTTPS address. |
 
-The core needs no model API key and has no per-contact software charge. Live channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok, SMS, email delivery and team campaign management have no transport or service in this release.
+The core needs no model API key and has no per-contact software charge. Magic Word’s hosted channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok, SMS, email delivery and team campaign management have no transport or service in this release.
 
 - [Deploy with Docker Compose and HTTPS, or run Node and SQLite directly](docs/SELF-HOST.md)
 - [Cloudflare and Instagram setup](SETUP.md)
