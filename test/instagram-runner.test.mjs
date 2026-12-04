@@ -38,6 +38,7 @@ it('exercises the normal CLI simulation without accessing an account or file-bac
   expect(await runInstagramCampaign('simulate')).toMatchObject({
     mode: 'offline_simulation',
     external_requests: 0,
+    matched_alias: 'prnt',
     opening: 'attached_postback_button',
     deliveries: 1,
   });
@@ -298,4 +299,87 @@ it('rejects unrelated sender and duplicate confirmations even when the title mat
   expect(await api.confirmation(e, 'Show it', at)).toBeNull();
   messages = [m('first', '4'), m('duplicate', '4'), opening];
   expect(await api.confirmation(e, 'Show it', at)).toBeNull();
+});
+
+it('previews the reviewed aliases and delivers one opener for a whole term, listed typo, or phrase', async () => {
+  const f = setup();
+  f.graph.trigger.aliases = [' CATLOG ', 'Print List', 'catlog', 'PRINT'];
+  expect(await f.call('preview')).toMatchObject({ keyword: 'PRINT', aliases: ['CATLOG', 'Print List'], match_mode: 'whole_words' });
+  const samples = ['Please CATLOG!', 'print AND Catlog', 'please print-list', 'sprint', 'catlogger', 'catlg'];
+  const incoming = samples.map((text, i) => ({
+    id: String(8000 + i), from: { id: String(9000 + i), username: 'reader' + i }, text,
+    timestamp: new Date(f.date).toISOString(),
+  }));
+  f.api.comments = async () => ({ items: [...incoming, incoming[0]], after: null });
+  f.api.confirmation = async () => null;
+  f.api.send = async (recipient, message) => {
+    f.api.calls.push({ recipient, message });
+    return { message_id: 'msg-' + recipient.comment_id };
+  };
+  await f.start();
+  for (let i = 0; i < 2; i++) await f.call('watch', { confirm: true, seconds: 2 });
+  expect(f.api.calls.map(send => send.recipient.comment_id)).toEqual(['8000', '8001', '8002']);
+});
+
+it('keeps existing single-word activations exact and pins every alias edit', async () => {
+  const f = setup();
+  const old = await f.call('preview');
+  expect(old.match_mode).toBe('exact_comment');
+  const original = f.api.comments;
+  f.api.comments = async (...args) => {
+    const page = await original.call(f.api, ...args);
+    page.items[0].text = 'Please print!';
+    return page;
+  };
+  await f.start();
+  await f.call('watch', { confirm: true, seconds: 2 });
+  expect(f.api.calls).toHaveLength(0);
+  f.graph.trigger.aliases = ['catalog'];
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/changed/);
+  await f.call('stop', { confirm: true });
+  await expect(f.call('start', { confirm: true, overlap_off: true, start: 'now', end: f.end, pin: old.pin })).rejects.toThrow(/pin/);
+  expect((await f.call('preview')).pin).not.toBe(old.pin);
+});
+
+it('reads older comma-delimited alternatives and rejects wildcard lists or invalid aliases', async () => {
+  const f = setup();
+  f.graph.trigger.keyword = 'PRINT, catalog';
+  expect(await f.call('preview')).toMatchObject({ keyword: 'PRINT, catalog', match_mode: 'whole_words' });
+  f.graph.trigger.keyword = 'PRINT, *';
+  await expect(f.call('preview')).rejects.toThrow(/wildcards/);
+  f.graph.trigger.keyword = 'PRINT';
+  f.graph.trigger.aliases = ['*'];
+  await expect(f.call('preview')).rejects.toThrow(/wildcards/);
+});
+
+it('refuses shared aliases and skips a comment requesting two active offers even after one stops', async () => {
+  const f = setup();
+  const second = structuredClone(f.graph);
+  f.graph.trigger.aliases = ['Catalog'];
+  const original = f.api.draft;
+  f.api.draft = async id => ({ ...await original.call(f.api), id, graph: id === f.flow ? f.graph : second });
+  await f.start();
+  const secondId = f.flow + 1;
+  const startSecond = async () => {
+    const preview = await f.call('preview', { flow: secondId });
+    return f.call('start', { flow: secondId, start: 'now', end: f.end, pin: preview.pin, confirm: true, overlap_off: true });
+  };
+  second.trigger.keyword = 'CATALOG';
+  await expect(startSecond()).rejects.toThrow(/alias/);
+  second.trigger.keyword = 'FRAME';
+  second.trigger.aliases = ['print'];
+  await expect(startSecond()).rejects.toThrow(/alias/);
+  second.trigger.aliases = ['FRAMES'];
+  await startSecond();
+  let id = '6810', text = 'Catalog and frames please';
+  f.api.comments = async () => ({ items: [{
+    id, from: { id: '7300', username: 'reader' }, text, timestamp: new Date(f.date).toISOString(),
+  }], after: null });
+  for (const flow of [secondId, f.flow]) await f.call('watch', { flow, confirm: true, seconds: 2 });
+  await f.call('stop', { flow: secondId, confirm: true });
+  await f.call('watch', { confirm: true, seconds: 2 });
+  expect(f.api.calls).toHaveLength(0);
+  id = '6811'; text = 'Catalog please';
+  await f.call('watch', { confirm: true, seconds: 2 });
+  expect(f.api.calls[0].recipient).toEqual({ comment_id: '6811' });
 });

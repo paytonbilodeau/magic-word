@@ -51,6 +51,7 @@ test('real stdio client operates the default offline store and reopens its data'
   assert.equal(simulation.external_requests, 0);
   assert.equal(simulation.deliveries, 1);
   assert.equal(simulation.provider_messages_simulated, 2);
+  assert.equal(simulation.matched_alias, 'prnt');
   assert.ok(names.includes('instagram_campaign_simulate'));
   assert.ok(!names.includes('instagram_campaign_watch'));
 
@@ -291,6 +292,7 @@ test('OAuth discovery, owner binding, write scopes and resource audience', async
     assert.equal(rehearsal.external_requests, 0);
     assert.equal(rehearsal.deliveries, 1);
     assert.equal(rehearsal.provider_messages_simulated, 2);
+    assert.equal(rehearsal.matched_alias, 'prnt');
     if (access === 'write') {
       const changed = JSON.parse(readFileSync(profile, 'utf8'));
       changed.composio.accounts.instagram = 'another-account';
