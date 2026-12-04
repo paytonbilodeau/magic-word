@@ -29,7 +29,7 @@ try {
   const { id } = await call('create_flow', { template: 'comment' });
   const { graph } = await call('get_flow', { id });
   const media_id = '123456789';
-  graph.trigger = { ...graph.trigger, keyword: 'GUIDE', media_id, public_reply: null };
+  graph.trigger = { ...graph.trigger, keyword: 'GUIDE', aliases: ['workbook', 'gudie'], media_id, public_reply: null };
   const messages = graph.nodes.filter((node) => node.kind === 'message');
   messages[0].data.bubbles[0].text = 'Want the guide? Tap below.';
   messages[1].data.bubbles[0].text = 'Here is your guide.';
@@ -37,11 +37,17 @@ try {
   await call('rename_flow', { id, name: 'Send the guide' });
   await call('save_draft', { id, graph });
   await call('publish_flow', { id, confirm: true });
-  const match = await call('match_comment', { text: 'GUIDE please', media_id });
-  assert.equal(match.matched?.id, id);
-  assert.equal(match.delivered, false);
-  assert.equal((await call('match_comment', { text: 'Just looking', media_id })).matched, null);
-  console.log('“GUIDE please” → Send the guide\n“Just looking” → no match\nMessages sent: 0');
+  for (const text of ['GUIDE please', 'Workbook!', 'gUdIe']) {
+    const match = await call('match_comment', { text, media_id });
+    assert.equal(match.matched?.id, id, text);
+    assert.equal(match.delivered, false);
+    console.log('“' + text + '” → Send the guide');
+  }
+  for (const text of ['workbookshelf', 'Just looking']) {
+    assert.equal((await call('match_comment', { text, media_id })).matched, null, text);
+    console.log('“' + text + '” → no match');
+  }
+  console.log('Messages sent: 0');
   console.log('MCP tools discovered: ' + tools.tools.length);
 } finally {
   try {

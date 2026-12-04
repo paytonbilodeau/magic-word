@@ -26,6 +26,12 @@ npm run --silent agent -- list
 
 For an always-on Instagram campaign, connect Meta's signed webhook to your host. If you already have an authorized Instagram connection through Composio, an agent can run a listener on your computer using MCP or the CLI. The listener checks the selected reel and gives priority to people who have just received a button. [Set up the two-message sequence](docs/MCP.md#instagram-comment-button-and-link).
 
+## Give one offer several keywords
+
+Use one reply for the main word, its abbreviations and the typos you choose. For example, a guide can respond to `GUIDE`, `workbook` and `gudie`. Capitalization is handled automatically. The sample below exercises all three and checks that a longer, unrelated word does not trigger a reply.
+
+For an evergreen YouTube offer, use a separate word such as `LATEST`. On a configured host, `/youtube/latest` takes the viewer to the newest regular public video on the owner's channel. Each installation supplies its own channel and message destinations.
+
 ## One keyword and one private reply
 
 Some linked Instagram professional accounts have **Comment to message** in Meta Business Suite. It can send a private message containing your link when someone comments a keyword. If your account has this option, a browser-capable assistant can prepare the rule without a developer app, API keys or hosting. You manage the rule and its inbox in Business Suite. Its deliveries do not appear in Magic Word’s metrics. [Set up the Business Suite rule](SETUP.md#instagram-keyword-replies-in-meta-business-suite).
@@ -42,10 +48,13 @@ npm run example
 npm run preview
 ```
 
-The example creates a GUIDE automation through MCP and checks two comments in an isolated sample inbox. You should see:
+The example creates one guide automation through MCP and checks five comments in an isolated sample inbox. You should see:
 
 ```text
 “GUIDE please” → Send the guide
+“Workbook!” → Send the guide
+“gUdIe” → Send the guide
+“workbookshelf” → no match
 “Just looking” → no match
 Messages sent: 0
 ```
@@ -58,7 +67,7 @@ Open [the sample inbox](http://127.0.0.1:8791/admin/dashboard). Choose **Open sa
 
 Register the absolute path to `mcp/stdio.mjs` with Claude Code, Codex or another stdio MCP client. The local MCP opens the same sample database, even when the browser console is closed. After connecting, try:
 
-> Create a draft for Instagram comments containing GUIDE. Send “Here’s the guide” with a button to https://example.com/guide. Show me the graph and leave it unpublished.
+> Create a draft for Instagram comments containing GUIDE, including the aliases “workbook” and “gudie”. Send “Here’s the guide” with a button to https://example.com/guide. Show me the graph and leave it unpublished.
 
 > Which comments are waiting for a reply? Show me the matching rule and the delivery status.
 

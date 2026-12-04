@@ -1,5 +1,10 @@
 # Magic Word releases
 
+## 0.6.0
+
+- Creators can group abbreviations, phrases and selected misspellings with an offer keyword. The agent setup tests aliases in a fictional inbox.
+- A configured YouTube channel can provide an evergreen destination for its newest public video from the Videos tab.
+
 ## 0.5.0
 
 - Eligible TikTok accounts can send one text DM when TikTok flags a high-intent comment on a selected owned video and the comment matches the creator’s keyword. The rule starts disabled. Activation requires TikTok Business Messaging approval, advanced account access and an enabled Comment-to-Message setting.
