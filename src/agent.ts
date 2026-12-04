@@ -1,6 +1,7 @@
 // Owner-only structured reads shared by local and remote MCP clients. Keep credentials out of every response.
 import { socialRead } from './social-reads';
 import { IG_HANDLE } from './brand';
+import { youtubeLatest } from './youtube-latest';
 import { youtubeRead } from './youtube';
 import { manualReply, windowLeft } from './dashboard';
 import { getLead } from './db';
@@ -168,6 +169,8 @@ export async function agentRead(env: Env, req: Request, view: string): Promise<R
         return Response.json({ error: error instanceof Error ? error.message : 'Instagram is unavailable.' }, { status: 502 });
       }
     }
+    case 'youtube_latest_video':
+      return youtubeLatest(env);
     case 'youtube_videos':
     case 'youtube_comments':
       return youtubeRead(env, view, Math.min(limit, 50));
