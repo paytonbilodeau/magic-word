@@ -48,7 +48,7 @@ npm run --silent agent -- call youtube_refresh_latest '{"confirm":true}'
 
 The tool verifies the newest regular video from your computer and saves its ID on your host. The host checks the owner, publication time and current feed before accepting it. The receipt lasts seven days. New Shorts can arrive during that time. A new possible regular upload, removal from the feed, or an explicit playback restriction retires the link to that video. Refresh after publishing a regular video, or before the receipt expires. An old video that has left YouTube’s recent upload feed requires direct host verification.
 
-For an evergreen link in a DM, use `https://YOUR-MAGIC-WORD-HOST/youtube/latest`. A visitor goes to the verified video or, when verification is unavailable, to your channel’s Videos tab. Successful checks are cached for up to two minutes. Test this URL on your deployed host before adding it to a campaign.
+For an evergreen link in a DM, use `https://YOUR-MAGIC-WORD-HOST/youtube/latest`. A successful redirect always opens the verified YouTube watch page. If no current video can be verified, the endpoint reports a temporary error. Use a separate keyword for the channel itself. Successful checks are cached for up to two minutes. Test this URL on your deployed host before adding it to a campaign.
 
 ## Keyword aliases
 

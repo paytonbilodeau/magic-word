@@ -154,13 +154,14 @@ it('verifies a channel with just one video and no sort control', async () => {
   expect(await (await api()).json()).toMatchObject({ id: latest });
 });
 
-it('falls back to the configured channel when YouTube redirects a signed-out reader', async () => {
+it('returns a temporary failure when YouTube redirects a signed-out reader', async () => {
   const provider = vi
     .fn()
     .mockResolvedValue(new Response(null, { status: 302, headers: { Location: 'https://outside.example' } }));
   vi.stubGlobal('fetch', provider);
   expect((await api()).status).toBe(502);
-  expect((await redirect()).headers.get('Location')).toBe(source(env.YOUTUBE_CHANNEL_ID!));
+  expect((await redirect()).headers.get('Location')).toBeNull();
+  expect((await redirect()).status).toBe(503);
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
@@ -208,7 +209,8 @@ it.each([
       {} as ReturnType<typeof item>;
   upstream(grid, first);
   expect((await api()).status).toBe(502);
-  expect((await redirect()).headers.get('Location')).toBe(source(env.YOUTUBE_CHANNEL_ID!));
+  expect((await redirect()).headers.get('Location')).toBeNull();
+  expect((await redirect()).status).toBe(503);
 });
 
 it('requires a configured channel and only permits reads on the public redirect', async () => {
@@ -329,7 +331,8 @@ it.each(['new regular', 'unknown format', 'removed', 'expired', 'members'])(
       vi.setSystemTime(Date.now() + 8 * 86400000);
     }
     expect((await api()).status).toBe(502);
-    expect((await redirect()).headers.get('Location')).toBe(source(env.YOUTUBE_CHANNEL_ID!));
+    expect((await redirect()).headers.get('Location')).toBeNull();
+  expect((await redirect()).status).toBe(503);
   },
 );
 

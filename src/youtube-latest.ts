@@ -198,11 +198,16 @@ export async function youtubeLatest(env: Host, redirect = false): Promise<Respon
   const channel = env.YOUTUBE_CHANNEL_ID || '';
   if (!validChannel.test(channel)) return missing();
   if (cached?.channel !== channel || cached.expires <= Date.now()) cached = await resolve(env, channel);
-  if (redirect)
+  if (redirect && !cached.video)
+    return new Response('The latest video is temporarily unavailable. Please try again shortly.', {
+      status: 503,
+      headers: { 'Cache-Control': 'no-store', 'Retry-After': '15', 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  if (redirect && cached.video)
     return new Response(null, {
       status: 302,
       headers: {
-        Location: cached.video?.url ?? videosPage(channel),
+        Location: cached.video.url,
         'Cache-Control': 'public, max-age=' + Math.max(0, Math.floor((cached.expires - Date.now()) / 1000)),
       },
     });
