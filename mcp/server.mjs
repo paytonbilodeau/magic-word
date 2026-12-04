@@ -13,10 +13,13 @@ const paging = {
   limit: z.number().int().min(1).max(100).optional(),
   offset: z.number().int().min(0).optional(),
 };
+const aliases = z.array(z.string().trim().min(1).max(80).regex(/^[^,*]*[\p{L}\p{N}][^,*]*$/u)).max(20).optional()
+  .describe('Explicit alternate words, phrases or spellings. Matching ignores case and uses whole words. Set [] to clear.');
 const graph = z.object({
   trigger: z.object({
     source: z.enum(['comment', 'dm', 'story', 'mention', 'welcome', 'none']),
     keyword: z.string(),
+    aliases,
     media_id: z.string().nullable(),
     public_reply: z.string().nullable(),
   }),
@@ -496,7 +499,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     view: z.enum(['rules', 'receipts']).optional(),
   }, 'channels/tiktok-comments');
   tool('save_tiktok_comment_rule', 'Draft or explicitly enable one text DM for eligible high-intent comments on one owned TikTok video.', {
-    business_id: short, video_id: z.string().regex(/^\d{1,30}$/), keyword: z.string().min(1).max(200),
+    business_id: short, video_id: z.string().regex(/^\d{1,30}$/), keyword: z.string().min(1).max(200), aliases,
     reply: z.string().min(1).max(6000), enabled: z.boolean().default(false), confirm: z.literal(true).optional(),
   }, (a) => call('/admin/api/channels/tiktok-comments', { method: 'POST', json: a }), 'live');
   view('tiktok_live_conversations', 'Read conversation IDs and last-message times from the authorized TikTok business account.', {
@@ -519,6 +522,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     {
       channel,
       keyword: z.string().min(1).max(200),
+      aliases,
       reply: z.string().min(1).max(1000),
       tiktok_opening: z.object({ question: z.string().min(1).max(40), button: z.string().min(1).max(20) }).optional()
         .describe('TikTok only. Send an opening card and wait for its button tap before sending reply.'),

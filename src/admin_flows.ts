@@ -1,3 +1,4 @@
+import { readAliases } from "./keyword-rules";
 // The Automations page and flow editor: My Automations (folders, search, trigger and state
 // filters, sort by name / runs / modified, LIVE / DRAFT / OFF, Runs, CTR, on/off switch, rename / duplicate / move /
 // delete, bulk move and delete, Trash), templates for the common Instagram automations, Basic Automations (Default
@@ -125,18 +126,18 @@ const chips = (kw: string) =>
     .map((k) => `<span class="chip">${esc(k === "*" ? "anything" : k)}</span>`)
     .join(" ");
 
-export function triggerLine(t: Pick<Trigger, "source" | "keyword" | "media_id">, label: Map<string, string>): string {
+export function triggerLine(t: Pick<Trigger, "source" | "keyword" | "media_id" | "aliases">, label: Map<string, string>): string {
   const anyText = t.keyword.split(",").some((k) => k.trim() === "*") || !t.keyword.trim();
   switch (t.source) {
     case "comment": {
       const where =
         t.media_id === NEXT_POST ? "next Post or Reel" : t.media_id ? `specific Post or Reel <small>(${esc(label.get(t.media_id) ?? t.media_id)})</small>` : "any Post or Reel";
-      return `User comments on ${where}${anyText ? "" : ` and comment contains ${chips(t.keyword)}`}`;
+      return `User comments on ${where}${anyText ? "" : ` and comment contains ${chips([t.keyword, ...readAliases(t)].join(","))}`}`;
     }
     case "dm":
-      return `User sends a message${anyText ? "" : ` that contains ${chips(t.keyword)}`}`;
+      return `User sends a message${anyText ? "" : ` that contains ${chips([t.keyword, ...readAliases(t)].join(","))}`}`;
     case "story":
-      return `User replies to ${t.media_id ? "a specific Story" : "your Story"}${anyText ? "" : ` with ${chips(t.keyword)}`}`;
+      return `User replies to ${t.media_id ? "a specific Story" : "your Story"}${anyText ? "" : ` with ${chips([t.keyword, ...readAliases(t)].join(","))}`}`;
     case "mention":
       return "User mentions you in their Story";
     case "welcome":
@@ -686,14 +687,19 @@ export async function flowsAdminPost(env: Env, req: Request, path: string, who: 
   const input = wantsJson ? ((await req.json().catch(() => ({}))) as { graph?: unknown; name?: string; set?: string; tag?: string }) : null;
   const form = wantsJson ? null : await req.formData().catch(() => null);
 
+  let supplied: Graph | undefined;
+  if (input?.graph && ["draft", "publish", "test"].includes(action)) {
+    try { supplied = sanitize(input.graph, t.draft ? (await editorGraph(env.DB, t)).trigger : triggerCfg(t)); }
+    catch (error) { return json({ ok: false, problems: [String(error)] }, 400); }
+  }
   switch (action) {
     case "draft": {
-      const g = sanitize(input?.graph, triggerCfg(t));
+      const g = supplied ?? sanitize(input?.graph, triggerCfg(t));
       await env.DB.prepare(`UPDATE triggers SET draft = ?2, updated_at = ?3 WHERE id = ?1`).bind(id, JSON.stringify(g), now).run();
       return json({ ok: true });
     }
     case "publish": {
-      const g = input?.graph ? sanitize(input.graph, triggerCfg(t)) : await editorGraph(env.DB, t);
+      const g = supplied ?? await editorGraph(env.DB, t);
       const problems = validate(g);
       const rival = g.trigger.source === "comment" && g.trigger.media_id === NEXT_POST ? await waitingForNextPost(env, id) : null;
       if (rival) problems.push(`When...: "${nameOf(rival)}" is already waiting for the next post. Only one automation can wait for it at a time.`);
@@ -703,7 +709,7 @@ export async function flowsAdminPost(env: Env, req: Request, path: string, who: 
     }
     case "test": {
       // A 3-digit code: DM it to the account from anywhere and this automation (as it is in the editor) runs on you.
-      const g = input?.graph ? sanitize(input.graph, triggerCfg(t)) : await editorGraph(env.DB, t);
+      const g = supplied ?? await editorGraph(env.DB, t);
       const code = await testCode(env.DB, id, g, now);
       const token = await db.getSetting(env.DB, "ig_token");
       const handle = token ? ((await fetchAccount(token).catch(() => null))?.username ?? null) : null;

@@ -1,6 +1,8 @@
 // Comment-to-DM: a comment matching a trigger keyword gets a private reply DM,
 // plus an optional public reply under the comment. When the commenter answers the DM, the setter takes over.
 
+import { chooseKeywordRule } from "./keyword-rules";
+import { matchesKeywords } from "./keywords.mjs";
 import { isTest } from "./db";
 import { logError } from "./health";
 import { recordBot, startCommentFlow } from "./flows";
@@ -9,6 +11,7 @@ import { UncertainDelivery, recentMedia, replyToComment, type MetaComment } from
 export interface Trigger {
   id: number;
   keyword: string;
+  aliases?: string | null;
   media_id: string | null;
   dm: string;
   public_reply: string | null;
@@ -55,16 +58,7 @@ export async function lockNextPost(db: D1Database, token: string | null, now: nu
     .run();
 }
 
-const words = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-
-// Comma-separated keywords: any one of them matching is enough.
-export function matches(keyword: string, comment: string): boolean {
-  return keyword.split(",").some((k) => {
-    if (k.trim() === "*") return true;
-    const kw = words(k);
-    return kw.trim() !== "" && words(comment).includes(kw);
-  });
-}
+export const matches = matchesKeywords;
 
 // Post-specific triggers win over account-wide ones; oldest first within each.
 export async function findTrigger(db: D1Database, c: MetaComment): Promise<Trigger | null> {
@@ -72,7 +66,11 @@ export async function findTrigger(db: D1Database, c: MetaComment): Promise<Trigg
     .prepare(`SELECT * FROM triggers WHERE enabled = 1 AND deleted_at IS NULL AND source = 'comment' AND (media_id IS NULL OR media_id = ?1) ORDER BY media_id IS NULL, id`)
     .bind(c.media_id)
     .all<Trigger>();
-  return results.find((t) => matches(t.keyword, c.text)) ?? null;
+  for (const scoped of [results.filter(t => t.media_id !== null), results.filter(t => t.media_id === null)]) {
+    const match = chooseKeywordRule(scoped, c.text);
+    if (match.rule || match.ambiguous) return match.rule ?? null;
+  }
+  return null;
 }
 
 const pick = (lines: string, rand = Math.random()) => {

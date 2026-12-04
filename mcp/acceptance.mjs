@@ -89,12 +89,17 @@ test('real stdio client operates the default offline store and reopens its data'
   assert.ok(id > 6);
   await ok(c, 'rename_flow', { id, name: 'Acceptance flow' });
   const { graph } = await ok(c, 'get_flow', { id });
-  graph.trigger.keyword = 'MAGICTEST';
+  graph.trigger.keyword = 'MAGICTEST, sample phrase';
+  graph.trigger.aliases = ['Magictset', 'MAGICTSET', 'Trial Package', 'Sample Guide'];
   graph.trigger.media_id = null;
   await ok(c, 'save_draft', { id, graph });
   await fails(c, 'publish_flow', { id });
   await ok(c, 'publish_flow', { id, confirm: true });
   assert.equal((await ok(c, 'match_comment', { text: 'magictest please' })).matched.id, id);
+  assert.deepEqual((await ok(c, 'get_flow', { id })).graph.trigger.aliases, ['Magictset', 'Trial Package', 'Sample Guide']);
+  assert.equal((await ok(c, 'match_comment', { text: 'Send TRIAL-package!' })).matched.id, id);
+  assert.equal((await ok(c, 'match_comment', { text: 'Send SAMPLE-guide!' })).matched, null);
+  assert.equal((await ok(c, 'match_comment', { text: 'magictsets' })).matched, null);
   assert.equal((await ok(c, 'match_comment', { text: 'unmatched example' })).matched, null);
   await fails(c, 'preview_dm_keyword', { id, text: 'guide' });
   const dm = await ok(c, 'create_flow', { template: 'dm' });

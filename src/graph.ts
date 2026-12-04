@@ -5,6 +5,8 @@
 // triggers row and Publish copies it over. Automations from the old linear builder are converted the first time
 // they're loaded (ensureGraph), with ids the migration SQL also uses: m0 = first message, s<step id> = each step.
 
+import { normalizeAliases } from "./keywords.mjs";
+import { readAliases } from "./keyword-rules";
 import type { Trigger } from "./comments";
 
 export type Source = Trigger["source"];
@@ -58,6 +60,7 @@ export interface Edge {
 export interface TriggerCfg {
   source: Source;
   keyword: string;
+  aliases?: string[];
   media_id: string | null;
   public_reply: string | null;
 }
@@ -159,6 +162,8 @@ export function sanitize(input: unknown, fallback: TriggerCfg): Graph {
     media_id: source === "comment" || (source === "story" && media !== "next") ? media : null,
     public_reply: source === "comment" ? str(t.public_reply, 2000).trim() || null : null,
   };
+  const aliases = KEYWORDLESS.has(source) ? [] : normalizeAliases(t.aliases === undefined ? fallback.aliases ?? [] : t.aliases, trigger.keyword);
+  if (aliases.length || t.aliases !== undefined || fallback.aliases?.length) trigger.aliases = aliases;
   const kinds: Kind[] = ["trigger", "message", "delay", "condition", "action", "randomizer"];
   const seen = new Set<string>();
   const nodes: Node[] = [];
@@ -279,12 +284,15 @@ export async function legacyGraph(t: Trigger, steps: LegacyStep[], resolve: (nam
     // The old runtime stopped after a message with a next-step button and went on when it was tapped.
     prev = { id: s.id, port: has && s.m.next_title ? "nx" : "next" };
   }
-  return { trigger: { source: t.source, keyword: t.keyword, media_id: t.media_id, public_reply: t.public_reply }, nodes, edges };
+  return { trigger: triggerCfg(t), nodes, edges };
 }
 
 // ---------- storage ----------
 
-export const triggerCfg = (t: Trigger): TriggerCfg => ({ source: t.source, keyword: t.keyword, media_id: t.media_id, public_reply: t.public_reply });
+export const triggerCfg = (t: Trigger): TriggerCfg => {
+  const aliases = readAliases(t);
+  return { source: t.source, keyword: t.keyword, ...(aliases.length ? { aliases } : {}), media_id: t.media_id, public_reply: t.public_reply };
+};
 
 export async function findByName(d: D1Database, name: string): Promise<number> {
   const row = await d
@@ -362,9 +370,9 @@ export async function publish(d: D1Database, id: number, g: Graph, now: number):
     ...insertStmts(d, id, g),
     d
       .prepare(
-        `UPDATE triggers SET source = ?2, keyword = ?3, media_id = ?4, public_reply = ?5, dm = ?6, draft = NULL, enabled = 1, published_at = ?7, updated_at = ?7 WHERE id = ?1`,
+        `UPDATE triggers SET source = ?2, keyword = ?3, aliases = ?8, media_id = ?4, public_reply = ?5, dm = ?6, draft = NULL, enabled = 1, published_at = ?7, updated_at = ?7 WHERE id = ?1`,
       )
-      .bind(id, t.source, t.keyword, t.media_id, t.public_reply, firstText(g), now),
+      .bind(id, t.source, t.keyword, t.media_id, t.public_reply, firstText(g), now, JSON.stringify(t.aliases ?? [])),
     d
       .prepare(`UPDATE flow_runs SET status = 'cancelled' WHERE trigger_id = ?1 AND status = 'scheduled' AND COALESCE(node_id, '') NOT IN (SELECT value FROM json_each(?2))`)
       .bind(id, JSON.stringify(g.nodes.map((n) => n.id))),

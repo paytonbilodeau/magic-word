@@ -516,9 +516,9 @@ function chips(kw) {
 function trigText(t) {
   var any = t.keyword.split(",").some(function (k) { return k.trim() === "*"; }) || !t.keyword.trim();
   switch (t.source) {
-    case "comment": return [(t.media_id === "next" ? "User comments on next Post or Reel" : t.media_id ? "User comments on a specific Post or Reel" : "User comments on any Post or Reel") + (any ? "" : " and comment contains "), any ? null : chips(t.keyword)];
-    case "dm": return ["User sends a message" + (any ? "" : " that contains "), any ? null : chips(t.keyword)];
-    case "story": return [(t.media_id ? "User replies to a specific Story" : "User replies to your Story") + (any ? "" : " with "), any ? null : chips(t.keyword)];
+    case "comment": return [(t.media_id === "next" ? "User comments on next Post or Reel" : t.media_id ? "User comments on a specific Post or Reel" : "User comments on any Post or Reel") + (any ? "" : " and comment contains "), any ? null : chips([t.keyword].concat(t.aliases || []).join(","))];
+    case "dm": return ["User sends a message" + (any ? "" : " that contains "), any ? null : chips([t.keyword].concat(t.aliases || []).join(","))];
+    case "story": return [(t.media_id ? "User replies to a specific Story" : "User replies to your Story") + (any ? "" : " with "), any ? null : chips([t.keyword].concat(t.aliases || []).join(","))];
     default: return [SRC[t.source]];
   }
 }
@@ -934,6 +934,7 @@ function triggerForm() {
   out.push(lbl("When…"), pick(t.source, SRC, function (v) { if (v !== t.source) t.media_id = null; t.source = v; if (v === "mention" || v === "welcome" || v === "none") t.keyword = "*"; else if (t.keyword === "*") t.keyword = ""; }));
   if (t.source === "comment" || t.source === "dm" || t.source === "story") {
     out.push(lbl("Keywords"), inp(t.keyword === "*" && t.source !== "story" ? "*" : t.keyword, function (v) { t.keyword = v; }, { placeholder: "guide, ai   (* = anything)" }));
+    out.push(lbl("Keyword aliases"), inp((t.aliases || []).join(", "), function (v) { t.aliases = v.split(",").map(function (x) { return x.trim(); }).filter(Boolean); }, { placeholder: "Additional words or spellings, separated by commas" }));
     out.push(h("p", { class: "hint", text: "Comma separated. Whole words, any case. * matches anything." }));
   }
   if (t.source === "comment") {

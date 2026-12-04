@@ -42,6 +42,14 @@ The result includes the title, publication time, watch URL and source channel pa
 
 For an evergreen link in a DM, use `https://YOUR-MAGIC-WORD-HOST/youtube/latest`. A visitor goes to the verified video or, when verification is unavailable, to your channel’s Videos tab. Successful checks are cached for up to two minutes. Test this URL on your deployed host before adding it to a campaign.
 
+## Keyword aliases
+
+Instagram comment and DM graphs accept a primary `trigger.keyword` and an optional `trigger.aliases` array. In the editor, use **Keywords** for the primary or existing comma-separated list, and **Keyword aliases** for extra words, phrases or spellings. The same `aliases` field works beside `keyword` in `save_channel_rule` and `save_tiktok_comment_rule` through MCP or the CLI. Each rule accepts up to 20 aliases of 1–80 characters.
+
+For example, a primary keyword `guide` with `["giude", "starter guide"]` matches “send GIUDE!” and “starter-guide.” It also matches “send the guide.” The words “guided” and “gude” do not match. Case and punctuation are normalized. Include any alternate spelling you want to accept. Omit the aliases field to preserve existing choices when editing a rule, or supply `[]` to clear them.
+
+Keep aliases distinct for enabled offers in the same scope. If an alias matches more than one offer on the same eligible video or DM channel, Magic Word suppresses the automatic reply. A post-specific Instagram rule still takes priority over an account-wide rule. Adding aliases to a TikTok comment rule keeps its account, video and high-intent eligibility checks in force.
+
 ## TikTok Business Messaging
 
 Any agent can inspect the connection and prepare a disabled offer through MCP, or use the same tools from a terminal. The tool schema gives the required fields.
