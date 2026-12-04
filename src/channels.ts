@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import { sendTikTok, tikTokConversations, tikTokEvents, verifyTikTok } from './tiktok';
 import { pageCommentRules, processPageComments } from './page_comments';
+import { processTikTokComment, tikTokCommentRules } from './tiktok-comments';
 import { matches } from './comments';
 import { verifySignature } from './meta';
 import type { Env } from './setter';
@@ -178,6 +179,10 @@ export async function channelWebhook(req: Request, env: Env, channel: Channel, n
   } catch {
     return new Response('Invalid JSON', { status: 400 });
   }
+  if (channel === 'tiktok') {
+    const retry = await processTikTokComment(input, env, now);
+    if (retry) return new Response('TikTok lookup unavailable', { status: 503 });
+  }
   if (channel === 'messenger')
     await processPageComments(input, env, now, (id, text) => deliver('messenger', id, text, env, true));
   for (const m of events(channel, input, env)) {
@@ -228,6 +233,7 @@ const replyInput = z.object({
   request_id: z.uuid(),
 });
 export async function channelAdmin(req: Request, env: Env, op: string, now = Date.now()) {
+  if (op === 'tiktok-comments') return tikTokCommentRules(req, env, now);
   if (op === 'page-comments') return pageCommentRules(req, env);
   const q = new URL(req.url).searchParams;
   if (req.method === 'GET') {

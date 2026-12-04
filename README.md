@@ -69,13 +69,13 @@ The [MCP guide](docs/MCP.md) covers desktop clients, remote HTTPS, owner authent
 | Surface | Features |
 |---|---|
 | Instagram | Comment-to-DM with an optional public reply, DM keywords, first message, story replies and mentions, flow editor, quick replies, delays, conditions, split tests, tags, inbox and metrics |
-| TikTok | Keyword DMs and tappable Q&A replies on an eligible account with Business Messaging access. [Connection and comment eligibility](docs/CHANNELS.md#tiktok-business-messaging) |
+| TikTok | Eligible accounts with Business Messaging access can send one text DM for a TikTok-classified high-intent comment on a selected video. An inbound keyword DM can start a tappable Q&A offer. [Setup and eligibility](docs/CHANNELS.md#tiktok-high-intent-comments-on-an-owned-video) |
 | Additional channels | Facebook Page comment-to-DM on selected posts. Telegram, Messenger and WhatsApp inbound text, keyword rules, manual replies and delivery records through MCP |
 | YouTube | Read recent uploads without a key. Read public comment threads with a YouTube API key or a local Composio connection. |
 | Agent tools | Draft and publish flows, simulate matching comments, inspect contacts, save fields, handle inbox replies, manage settings and review receipts |
 | Hosting | Node + SQLite on your hardware or VPS, or a Worker with D1 in your Cloudflare account. The Worker serves the console and authenticated MCP at the same HTTPS address. |
 
-The core needs no model API key and has no per-contact software charge. Magic Word’s hosted channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok Business Messaging requires TikTok’s separate approval and supports keyword replies and optional offer buttons for qualifying inbound text DMs. SMS, email delivery and team campaign management have no transport or service in this release.
+The core needs no model API key and has no per-contact software charge. Magic Word’s hosted channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok separately approves Business Messaging access. For comment replies, the account must also qualify for Comment-to-Message, and TikTok decides which comments show high intent. SMS, email delivery and team campaign management have no transport or service in this release.
 
 - [Deploy with Docker Compose and HTTPS, or run Node and SQLite directly](docs/SELF-HOST.md)
 - [Cloudflare and Instagram setup](SETUP.md)

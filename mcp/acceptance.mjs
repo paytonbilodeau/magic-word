@@ -43,6 +43,7 @@ test('real stdio client operates the default offline store and reopens its data'
   });
   const names = (await c.listTools()).tools.map((t) => t.name);
   assert.ok(names.length >= 48);
+  assert.equal(c.getServerVersion().version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version);
   assert.equal((await ok(c, 'status')).mode, 'demo');
   const campaign = await ok(c, 'instagram_campaign_capabilities');
   assert.deepEqual(campaign.operations, ['simulate']);
@@ -79,6 +80,7 @@ test('real stdio client operates the default offline store and reopens its data'
     channel_rules: {},
     channel_inbox: {},
     channel_connections: {},
+    tiktok_comment_rules: { view: 'receipts' },
     list_flows: {},
   }))
     await ok(c, name, args);
@@ -155,7 +157,7 @@ test('real stdio client operates the default offline store and reopens its data'
   await c.close();
   c = await client(temp, true);
   assert.equal((await ok(c, 'fields', { lead }))[0].value, 'demo');
-  assert.ok(!(await c.listTools()).tools.some((x) => x.name === 'publish_flow'));
+  assert.ok(!(await c.listTools()).tools.some((x) => x.name === 'publish_flow' || x.name === 'save_tiktok_comment_rule'));
 });
 test('HTTP MCP authenticates, negotiates, lists and calls through the official client', async (t) => {
   assert.throws(() => gateway({}, async () => {}));
