@@ -39,10 +39,13 @@ MAGICWORD_BUSINESS=Your business
 MAGICWORD_CONTACT_EMAIL=privacy@example.org
 MAGICWORD_SITE=example.org
 MAGICWORD_LINK=https://example.org/guide
-META_IG_APP_ID=your_instagram_app_id
-META_APP_SECRET=your_instagram_app_secret
+META_IG_APP_ID=your_meta_app_id
+META_APP_SECRET=your_meta_app_secret
+META_LOGIN_CONFIG_ID=your_unified_login_configuration_id
 PORT=8791
 ```
+
+For an older app using Instagram Login, use its Instagram app ID and matching Instagram app secret. Leave `META_LOGIN_CONFIG_ID` empty. For Unified Login, share the linked Page and intended Instagram account on Meta’s consent screen.
 
 The node process generates `ADMIN_PASSWORD`, `INBOUND_SECRET`, and `META_VERIFY_TOKEN` at first start. Keep the checkout writable for its transient runtime bundle, or run it in a writable deployment directory. Protect the data directory, private environment file, and any backups. SQLite WAL mode can store committed changes in a companion file while the service runs. Use SQLite's backup facility or stop the process cleanly before copying the database. Restore into an isolated host first. A server that sleeps or loses its public connection cannot reliably receive webhooks.
 

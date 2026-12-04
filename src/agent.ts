@@ -11,7 +11,7 @@ import { keyMetrics, TEMPLATES } from './admin_flows';
 import { getConfig } from './settings';
 import { friendHandles, getSetting } from './db';
 import { aiBlocker } from './ready';
-import { recentMedia, recentStories } from './meta';
+import { graph, recentMedia, recentStories } from './meta';
 import type { Env } from './setter';
 
 export async function agentRead(env: Env, req: Request, view: string): Promise<Response> {
@@ -159,11 +159,9 @@ export async function agentRead(env: Env, req: Request, view: string): Promise<R
       const token = await getSetting(env.DB, 'ig_token');
       if (!token) return Response.json({ error: 'Connect the Instagram account to this host or enable its local Composio connection.' }, { status: 409 });
       try {
-        const data = await socialRead(async (_channel, url) => {
-          const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(10000) });
-          if (!res.ok) throw Error('Instagram returned HTTP ' + res.status);
-          return res.json();
-        }, view, limit, q.get('media') || undefined);
+        const data = await socialRead((_channel, url) =>
+          graph<Record<string, unknown>>(url.href, { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(10000) }),
+          view, limit, q.get('media') || undefined);
         return ok(data);
       } catch (error) {
         return Response.json({ error: error instanceof Error ? error.message : 'Instagram is unavailable.' }, { status: 502 });

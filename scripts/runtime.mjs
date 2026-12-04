@@ -45,7 +45,7 @@ const config = live ? process.env : {};
 if (live && (!config.MAGICWORD_BUSINESS || !config.MAGICWORD_CONTACT_EMAIL)) {
   throw Error('Set the operator name and public contact email. See docs/SELF-HOST.md.');
 }
-const instagram = Boolean(config.META_IG_APP_ID || config.META_APP_SECRET || config.MAGICWORD_IG_HANDLE);
+const instagram = Boolean(config.META_IG_APP_ID || config.META_LOGIN_CONFIG_ID || config.META_APP_SECRET || config.MAGICWORD_IG_HANDLE);
 if (
   live &&
   instagram &&
@@ -54,6 +54,9 @@ if (
     !/^[a-z\d._]{1,30}$/i.test(config.MAGICWORD_IG_HANDLE || ''))
 ) {
   throw Error('Instagram needs its account handle, app ID and app secret.');
+}
+if (live && config.META_LOGIN_CONFIG_ID && !/^\d{6,24}$/.test(config.META_LOGIN_CONFIG_ID)) {
+  throw Error('Use the numeric Configuration ID from Facebook Login for Business.');
 }
 const brands = {
   ORIGIN: origin,
@@ -117,6 +120,7 @@ export const env = {
   SKOOL_LINK: config.MAGICWORD_LINK || 'https://example.com/guide',
   META_APP_SECRET: config.META_APP_SECRET || (live ? '' : secrets.SESSION_SECRET),
   META_IG_APP_ID: config.META_IG_APP_ID || '',
+  META_LOGIN_CONFIG_ID: config.META_LOGIN_CONFIG_ID || '',
   ANTHROPIC_API_KEY: config.ANTHROPIC_API_KEY || '',
   MANYCHAT_API_KEY: config.MANYCHAT_API_KEY || '',
   REVIEW_PASSWORD: config.REVIEW_PASSWORD || '',

@@ -115,13 +115,20 @@ export function installConfig(path) {
   return 'registered';
 }
 export function setup(argv) {
+  const configPaths = {
+    cursor: ['.cursor', 'mcp.json'],
+    gemini: ['.gemini', 'settings.json'],
+    antigravity: ['.gemini', 'config', 'mcp_config.json'],
+    'grok-build': ['.cursor', 'mcp.json'],
+  };
+  const clients = ['codex', 'claude', ...Object.keys(configPaths), 'json', 'auto'];
   if (
     argv.length &&
     (argv.length !== 2 ||
       argv[0] !== '--client' ||
-      !['codex', 'claude', 'cursor', 'gemini', 'json', 'auto'].includes(argv[1]))
+      !clients.includes(argv[1]))
   )
-    throw Error('Use --client codex, claude, cursor, gemini, json or auto.');
+    throw Error('Use --client with one of: ' + clients.join(', ') + '.');
   const chosen = argv[1] ?? 'auto';
   const proof = run(process.execPath, [example]);
   if (proof.status !== 0)
@@ -139,12 +146,8 @@ export function setup(argv) {
     console.log(client + ': ' + installCLI(client, bin));
     count++;
   }
-  for (const [client, dir, file] of [
-    ['cursor', '.cursor', 'mcp.json'],
-    ['gemini', '.gemini', 'settings.json'],
-  ]) {
-    if (chosen !== client) continue;
-    console.log(client + ': ' + installConfig(join(homedir(), dir, file)));
+  if (configPaths[chosen]) {
+    console.log(chosen + ': ' + installConfig(join(homedir(), ...configPaths[chosen])));
     count++;
   }
   if (!count)
