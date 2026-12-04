@@ -59,7 +59,7 @@ These are the steps in `MY-SETUP.md`. The step number is where to look.
 - **"The requested user cannot be found"**: that account was deleted or blocked you. Nothing to fix.
 - **Sent too late**: more than 24 hours since their last message. Instagram's rule, and Magic Word doesn't try.
 - **"not the thread owner"**: another DM tool on the same Instagram account owns that conversation. Don't run the same keyword in two tools.
-- **Missing opening button.** Check the DM in the Instagram phone app. If Instagram rejects a comment reply's button template, Magic Word tries a quick reply for the same choice. If Instagram also rejects quick replies, the DM gives the recipient a code to type, such as `SEND 12`. A timeout leaves delivery unconfirmed.
+- **Missing opening button.** A recipient can type the exact button title within 24 hours when it identifies a single recent comment offer. An explicit DM keyword rule still takes priority. If Instagram rejects a comment reply's button template, Magic Word tries a quick reply for the same choice. If Instagram also rejects quick replies, the DM gives the recipient a code to type, such as `SEND 12`. A timeout leaves delivery unconfirmed.
 - **Lots waiting to send**: Instagram allows about 750 comment DMs an hour. Magic Word queues the rest and sends them as the hour rolls on.
 
 ## The console

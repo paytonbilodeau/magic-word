@@ -190,19 +190,24 @@ async function post(token: string, recipient: Recipient, message: object): Promi
   });
 }
 
-type FallbackChoices = { typed: boolean; payloads: string[] };
+type OpeningChoice = { title: string; payload: string };
+type FallbackChoices = { typed: boolean; payloads: string[]; labels?: OpeningChoice[] };
+const normalizeTitle = (text: string) => text.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 const choiceSuffix = (count: number, index: number) => count === 1 ? "" : String.fromCharCode(65 + index);
 
 const rejectedMessageType = (e: unknown) => e instanceof GraphRefusal && e.status === 400 && e.code === 100 &&
   /unsupported|message type|template|not supported|quick.repl/i.test(e.message);
 
-async function commentReplyFallback(bubble: Bubble, quick: QuickReply[],
-  sendId: number, link: string, send: (message: object, echo: string) => ReturnType<typeof post>) {
-  const [opening] = fillLink([bubble.text], link);
-  const options = [
+function openingChoices(bubble: Bubble, quick: QuickReply[], sendId: number): OpeningChoice[] {
+  return [
     ...bubble.buttons.map(b => ({ title: b.title, payload: `${b.url === undefined ? "b" : "u"}:${sendId}:${b.id}` })),
     ...quick.map(q => ({ title: q.title, payload: `q:${sendId}:${q.id}` })),
   ].slice(0, bubble.buttons.length ? 3 : 13);
+}
+
+async function commentReplyFallback(bubble: Bubble, options: OpeningChoice[],
+  sendId: number, link: string, send: (message: object, echo: string) => ReturnType<typeof post>) {
+  const [opening] = fillLink([bubble.text], link);
   if (options.every(o => o.payload.startsWith("u:"))) {
     // An opening with only URL buttons has no later choice to wait for.
     const [text] = fillLink([[bubble.text, ...bubble.buttons.map(b => b.url)].filter(Boolean).join("\n")], link);
@@ -244,12 +249,14 @@ export async function sendFlowMessage(
   b: Bubble,
   qrs: QuickReply[],
   now: number,
+  nextPorts?: Set<string>,
 ): Promise<Sent> {
   const row = await env.DB.prepare(`INSERT INTO flow_sends (trigger_id, node_id, part, subscriber_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id`)
     .bind(triggerId, nodeId, part, leadId, now)
     .first<{ id: number }>();
   const sendId = row!.id;
   const built = buildMessage(b, qrs, sendId, env.SKOOL_LINK);
+  const offered = "comment_id" in recipient ? openingChoices(b, qrs, sendId) : [];
   const fail = (e: unknown) => env.DB.prepare(`UPDATE flow_sends SET status = 'failed', error = ?2 WHERE id = ?1`).bind(sendId, String(e)).run();
   let res: { recipient_id?: string; message_id: string };
   let text = built.text;
@@ -263,7 +270,7 @@ export async function sendFlowMessage(
       res = await send(built.message, "attachment" in built.message ? "[template]" : built.text);
     } catch (e) {
       if (!("comment_id" in recipient) || !rejectedMessageType(e) || (!b.buttons.length && !qrs.length)) throw e;
-      const fallback = await commentReplyFallback(b, qrs, sendId, env.SKOOL_LINK, send);
+      const fallback = await commentReplyFallback(b, offered, sendId, env.SKOOL_LINK, send);
       res = fallback.receipt;
       text = fallback.text;
       choices = fallback.choices;
@@ -273,6 +280,14 @@ export async function sendFlowMessage(
     throw e;
   }
   if (!res.message_id) throw new UncertainDelivery();
+  // Instagram Web can display the opening as plain text even when Meta accepted its buttons.
+  // Snapshot only offered titles that lead to another node; URL buttons were already links.
+  const labels = offered.filter(o => !o.payload.startsWith("u:") && nextPorts?.has(o.payload.split(":")[2]))
+    .map(o => ({ title: normalizeTitle(o.title), payload: o.payload }));
+  if (labels.length) {
+    choices ??= { typed: false, payloads: offered.filter(o => !o.payload.startsWith("u:")).map(o => o.payload) };
+    choices.labels = labels;
+  }
   // A private reply's recipient_id is the commenter's IGSID, which is what the thread is keyed on.
   const lead_id = res.recipient_id ?? leadId;
   await env.DB.prepare(`UPDATE flow_sends SET status = 'sent', mid = ?2, url = ?3, urls = ?4, subscriber_id = ?5, fallback_choices = ?6 WHERE id = ?1`)
@@ -367,7 +382,8 @@ async function step(run: Run, n: Node): Promise<string | null> {
         // bubble goes out, and the rest of the flow waits for them to tap or answer.
         if (run.first) return null;
         if (!bubbles.length) return target(run.g, n.id, "next");
-        run.first = await sendFlowMessage(run.env, run.token, { comment_id: run.comment }, run.lead, run.t.id, n.id, 0, bubbles[0], m.quick_replies, run.now);
+        const ports = new Set(run.g.edges.filter(e => e.from === n.id).map(e => e.port));
+        run.first = await sendFlowMessage(run.env, run.token, { comment_id: run.comment }, run.lead, run.t.id, n.id, 0, bubbles[0], m.quick_replies, run.now, ports);
         return null;
       }
       if (!inWindow(await db.getLead(d, run.lead), run.now)) return null;
@@ -543,6 +559,20 @@ export async function handleTap(env: FlowEnv, token: string, leadId: string, pay
   return walk(await makeRun(env, token, t, leadId, now), node, port);
 }
 
+// Include consumed matches so a repeated title cannot inadvertently select a second recent opening.
+async function openingTitleMatches(d: D1Database, lead: string, text: string, receivedAt: number, now: number) {
+  const title = normalizeTitle(text);
+  if (!title || title.length > 80) return [];
+  const { results } = await d.prepare(`
+    SELECT json_extract(choice.value,'$.payload') AS payload, s.tapped_at
+    FROM flow_sends s JOIN triggers t ON t.id=s.trigger_id, json_each(s.fallback_choices,'$.labels') choice
+    WHERE s.subscriber_id=?1 AND s.status='sent' AND s.mid IS NOT NULL AND s.created_at BETWEEN ?2 AND ?3
+      AND t.enabled=1 AND t.deleted_at IS NULL AND t.source='comment' AND COALESCE(t.published_at,0)<=s.created_at
+      AND json_extract(choice.value,'$.title')=?4 LIMIT 2`)
+    .bind(lead, now - db.WINDOW_MS, Math.min(now, receivedAt), title).all<{ payload: string; tapped_at: number | null }>();
+  return results;
+}
+
 // Called for each new inbound DM after it's recorded. Quick-reply taps first, then keyword automations (story
 // replies try story automations, the ones pinned to that story before any-story ones, then DM ones; mentions only
 // mention ones), then the welcome message for a lead who has never messaged before.
@@ -569,6 +599,15 @@ export async function handleInboundFlow(env: Env, token: string, ev: MetaEvent, 
   const { results } = await env.DB.prepare(`SELECT * FROM triggers WHERE enabled = 1 AND deleted_at IS NULL AND source IN (SELECT value FROM json_each(?1)) ORDER BY id`)
     .bind(JSON.stringify(sources))
     .all<Trigger>();
+  if (!sig?.story && !sig?.mention && !ev.attachments.length) {
+    const options = await openingTitleMatches(env.DB, ev.lead_id, text, ev.at, now);
+    if (options.length) {
+      const explicit = results.find(t => t.keyword.split(",").some(k => k.trim() !== "*" && matches(k, text)));
+      if (explicit) return startFlow(env, token, explicit.id, ev.lead_id, now, text);
+      if (options.length === 1 && options[0].tapped_at === null) await handleTap(env, token, ev.lead_id, options[0].payload, now);
+      return true;
+    }
+  }
   const found = sources
     .flatMap((s) =>
       results
