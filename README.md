@@ -60,7 +60,7 @@ The [MCP guide](docs/MCP.md) covers desktop clients, remote HTTPS, owner authent
 | Agent tools | Draft and publish flows, simulate matching comments, inspect contacts, save fields, handle inbox replies, manage settings and review receipts |
 | Hosting | Node + SQLite on your hardware or VPS, or a Worker with D1 in your Cloudflare account. The Worker serves the console and authenticated MCP at the same HTTPS address. |
 
-The core needs no model API key and has no per-contact software charge. Magic Word’s hosted channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok, SMS, email delivery and team campaign management have no transport or service in this release.
+The core needs no model API key and has no per-contact software charge. Magic Word’s hosted channels need provider credentials, an HTTPS webhook and applicable permissions. Optional AI replies and external services can incur charges. TikTok Business Messaging requires TikTok’s separate approval and supports keyword replies and optional offer buttons for qualifying inbound text DMs. SMS, email delivery and team campaign management have no transport or service in this release.
 
 - [Deploy with Docker Compose and HTTPS, or run Node and SQLite directly](docs/SELF-HOST.md)
 - [Cloudflare and Instagram setup](SETUP.md)

@@ -19,6 +19,11 @@ export interface Env {
   HOST_MODE?: string;
   YOUTUBE_CHANNEL_ID?: string;
   YOUTUBE_DATA_API_KEY?: string;
+  TIKTOK_APP_ID?: string;
+  TIKTOK_APP_SECRET?: string;
+  TIKTOK_BUSINESS_ID?: string;
+  TIKTOK_ACCESS_TOKEN?: string;
+  TIKTOK_REFRESH_TOKEN?: string;
   TG_BOT_TOKEN?: string;
   TG_WEBHOOK_SECRET?: string;
   CHANNEL_META_SECRET?: string;

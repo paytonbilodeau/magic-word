@@ -201,7 +201,7 @@ function setEnv(key, value) {
   else lines.push(`${key}=${value}`);
   writeFileSync(ENV_FILE, lines.join("\n").replace(/\n*$/, "\n"));
 }
-const SECRET_NAMES = ["YOUTUBE_CHANNEL_ID", "YOUTUBE_DATA_API_KEY", "MAGICWORD_MCP_TOKEN", "INBOUND_SECRET", "ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET", "ANTHROPIC_API_KEY", "REVIEW_PASSWORD", "SKOOL_AUTH_TOKEN", "ALERT_TOPIC", "MANYCHAT_API_KEY"];
+const SECRET_NAMES = ["TIKTOK_APP_ID", "TIKTOK_APP_SECRET", "TIKTOK_BUSINESS_ID", "TIKTOK_ACCESS_TOKEN", "TIKTOK_REFRESH_TOKEN", "YOUTUBE_CHANNEL_ID", "YOUTUBE_DATA_API_KEY", "MAGICWORD_MCP_TOKEN", "INBOUND_SECRET", "ADMIN_PASSWORD", "META_VERIFY_TOKEN", "META_APP_SECRET", "ANTHROPIC_API_KEY", "REVIEW_PASSWORD", "SKOOL_AUTH_TOKEN", "ALERT_TOPIC", "MANYCHAT_API_KEY"];
 const hex = (bytes) => randomBytes(bytes).toString("hex");
 // A password a person can read and type: four groups, no look-alike characters.
 function password() {
