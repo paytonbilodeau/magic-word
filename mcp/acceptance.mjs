@@ -349,7 +349,10 @@ test('stdio exposes campaigns only for a matching selected host, regardless of o
       await c.connect(new StdioClientTransport({ command:process.execPath,args:[script],env,stderr:'pipe' }));
       const capabilities = await ok(c,'instagram_campaign_capabilities');
       assert.equal(capabilities.local_profile_selected,expected);
-      assert.equal((await c.listTools()).tools.some(x => x.name==='instagram_campaign_start'),expected);
+      const tools = (await c.listTools()).tools.map(x => x.name);
+      assert.equal(tools.includes('instagram_campaign_start'),expected);
+      assert.equal(tools.includes('instagram_dm_buttons_preview'),expected);
+      assert.equal(tools.includes('instagram_dm_buttons_watch'),expected);
     } finally { await c.close(); }
   }
 });
@@ -380,6 +383,16 @@ test('scoped Instagram operations use the selected stdio runner and omit live to
     for (const [op,args] of [['simulate',{}],['preview',selection],['status',{}],['status',selection]]) {
       assert.equal((await ok(c, 'instagram_campaign_'+op,args)).action,op);
       assert.deepEqual(calls.at(-1),[op,args]);
+    }
+    const dmPreview = {flows:[3,4]};
+    const dmWatch = {...dmPreview, pin:'b'.repeat(64), confirm:true, overlap_off:true, seconds:2, max_sends:1};
+    assert.equal((await ok(c,'instagram_dm_buttons_preview',dmPreview)).action,'dm_preview');
+    assert.deepEqual(calls.at(-1),['dm_preview',dmPreview]);
+    assert.equal(listed.includes('instagram_dm_buttons_watch'),!readOnly);
+    if (!readOnly) {
+      await fails(c,'instagram_dm_buttons_watch',{...dmWatch,overlap_off:false});
+      assert.equal((await ok(c,'instagram_dm_buttons_watch',dmWatch)).action,'dm_watch');
+      assert.deepEqual(calls.at(-1),['dm_watch',dmWatch]);
     }
     const count = calls.length;
     await fails(c, 'instagram_campaign_status', {flow:4});

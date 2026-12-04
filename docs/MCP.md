@@ -120,3 +120,22 @@ An MCP client uses `instagram_campaign_preview`, `instagram_campaign_start` and 
 For a client that only speaks HTTPS MCP, run the [Node gateway](#remote-clients-and-chatgpt) **on the machine with the authorized connection**. Set `MAGICWORD_INSTAGRAM_RUNNER=1` for the gateway, configure the HTTPS proxy and owner authentication, then start `npm run mcp:http`. It uses the private hosted profile selected by `connect:host`. Set `MAGICWORD_HOSTED_PROFILE` if you keep it in another location. Use the same private `MAGICWORD_RUNNER_DIR` for the CLI, stdio and the gateway if you override its default. The owner’s provider credentials stay on that machine.
 
 From the remote client, call `instagram_campaign_capabilities`, preview the reel and verify its permalink. A read-only credential permits inspection. A write-authorized connection can start, watch and stop a campaign. Cloudflare’s built-in HTTPS MCP controls its native webhook flows and reports when the optional listener needs an owner-operated gateway.
+
+### Inbound Instagram DMs with website buttons
+
+A viewer can send a keyword in Instagram Direct and receive one message with up to three labeled website buttons. Meta's Instagram API accepts a button template with a `web_url` for each destination. Put the URL in the button and keep the message body free of links. [Meta's Instagram templates](https://www.postman.com/meta/instagram/folder/rl2amj3/templates)
+
+For continuous delivery, use the hosted Instagram integration once your app has the required messaging access and signed webhook subscription. The owner-operated connector can also serve incoming DM keywords during a bounded foreground session. To use it:
+
+1. Connect your hosted profile and authorized Instagram account with `npm run connect:host -- --composio`. Create a disabled DM-triggered draft for each offer. Connect its explicit keyword and optional aliases directly to one message bubble. Give each website button a title of at most 20 characters, an HTTPS destination and `direct: true`. The body can contain up to 640 characters. The host’s exact `/youtube/latest` destination is resolved to the verified channel’s current YouTube watch URL before delivery.
+2. Preview all the offers that share this inbox together. Check the owner, keywords, text and actual destinations. Save the returned pin.
+3. For just the keywords you intend to switch, open Meta Business Suite → Inbox → Automations. Turn off the overlapping rule, reload and confirm its setting. Check any other messaging service connected to this Instagram account. Leave these Magic Word drafts disabled while using the local connector. A change to the selected offer requires another preview.
+4. For a live test, pass a consenting viewer’s Instagram-scoped ID and username in `recipient`. By default the viewer should send the keyword after the watch starts. A named tester can also use `since` with the approved ISO timestamp of a recent interaction inside the 24-hour messaging window. Have the viewer check that the button opens the intended destination on Instagram. The provider receipt confirms acceptance.
+5. For an approved account-wide session, omit `recipient` and `since`. Only new inbound activity from the start of this call is eligible. The call stops at its deadline, a traffic limit, cancellation or uncertain delivery. There is no background listener between calls.
+
+```sh
+npm run --silent agent -- call instagram_dm_buttons_preview '{"flows":[3,4]}'
+npm run --silent agent -- call instagram_dm_buttons_watch '{"flows":[3,4],"pin":"REPLACE_WITH_PREVIEW_PIN","recipient":{"id":"123456789","username":"your_tester"},"overlap_off":true,"confirm":true,"seconds":60,"max_reads":30,"max_sends":1}'
+```
+
+A watch checks the newest message in each updated one-to-one conversation. It skips conflicting offers, conversations assigned to another app, and participants waiting for a comment-flow response. A later message can supersede an incoming keyword. The owner’s private ledger prevents another attempt for the same incoming message, including after a restart or an uncertain send. Each watch is limited to five minutes, 120 provider reads and 20 sends, with a shared hourly request budget. The read-only MCP profile exposes preview. A selected local profile with write access also exposes watch. [Meta's Conversation reference](https://developers.facebook.com/docs/graph-api/reference/conversation)

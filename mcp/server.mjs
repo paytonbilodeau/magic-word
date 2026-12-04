@@ -2,6 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { registerInstagramInbound } from './instagram-inbound.mjs';
 import { registerInstagramCampaigns } from './instagram-campaigns.mjs';
 import { parseHTML } from 'linkedom';
 import metadata from '../package.json' with { type: 'json' };
@@ -152,6 +153,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     );
   }
   registerInstagramCampaigns(tool, localCampaigns, readOnly);
+  registerInstagramInbound(tool, localCampaigns);
   function view(name, description, shape = {}, route = name) {
     tool(name, description, shape, (args) => call('/admin/api/' + route, { query: args }));
   }
