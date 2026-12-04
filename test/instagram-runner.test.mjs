@@ -1,0 +1,301 @@
+import { afterEach, expect, it } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { openLedger } from '../scripts/instagram-ledger.mjs';
+import { fixture } from '../scripts/instagram-simulation.mjs';
+import {
+  followInstagramCampaign,
+  offerFromDraft,
+  runInstagramCampaign,
+} from '../scripts/instagram-runner.mjs';
+import {
+  decodeProvider,
+  InstagramTransport,
+  ProviderLimit,
+  ProviderRefusal,
+  UnsupportedFormat,
+} from '../scripts/instagram-transport.mjs';
+const cleanup = [];
+afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn();
+});
+function setup() {
+  const f = fixture(),
+    db = openLedger(':memory:');
+  cleanup.push(() => db.close());
+  const args = { reel: f.reel, flow: f.flow },
+    options = { transport: f.api, db, clock: f.clock, sleep: f.sleep };
+  const call = (action, extras = {}) => runInstagramCampaign(action, { ...args, ...extras }, options);
+  const end = new Date(f.date + 120000).toISOString();
+  async function start() {
+    const x = await call('preview');
+    return call('start', { start: 'now', end, pin: x.pin, overlap_off: true, confirm: true });
+  }
+  return { ...f, args, options, call, start, end, db };
+}
+it('exercises the normal CLI simulation without accessing an account or file-backed ledger', async () => {
+  expect(await runInstagramCampaign('simulate')).toMatchObject({
+    mode: 'offline_simulation',
+    external_requests: 0,
+    opening: 'attached_postback_button',
+    deliveries: 1,
+  });
+});
+it('requires a reviewed selection and activation window, and refuses changed graphs while armed', async () => {
+  const f = setup();
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/No active/);
+  await expect(
+    f.call('start', { confirm: true, start: 'now', end: f.end, pin: 'wrong', overlap_off: true }),
+  ).rejects.toThrow(/graph pin/);
+  await f.start();
+  f.graph.nodes[2].data.bubbles[0].text = 'Other https://example.org/changed';
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/changed/);
+  expect(f.api.calls).toHaveLength(0);
+});
+it('does not send on preview, before the start, or after stop', async () => {
+  const f = setup();
+  const x = await f.call('preview');
+  await f.call('start', {
+    confirm: true,
+    overlap_off: true,
+    start: new Date(f.date + 10000).toISOString(),
+    end: f.end,
+    pin: x.pin,
+  });
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/scheduled/);
+  await f.call('stop', { confirm: true });
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/No active/);
+  expect(f.api.calls).toEqual([]);
+});
+it('persists opening and final claims across restarts, reads actual marker and stage times', async () => {
+  const f = setup(),
+    dir = mkdtempSync(join(tmpdir(), 'mw-ledger-'));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  delete f.options.db;
+  f.options.runnerDir = dir;
+  await f.start();
+  // First invocation sends opening only, second correlates the reply; repeat polling does not send again.
+  await f.call('watch', { confirm: true, seconds: 3 });
+  expect(f.api.calls).toHaveLength(1);
+  const watched = await f.call('watch', { confirm: true, seconds: 9 });
+  await f.call('watch', { confirm: true, seconds: 2 });
+  expect(f.api.calls).toHaveLength(2);
+  expect(watched.campaigns[0].recent_timings[0].reply_to_accept_ms).toBeGreaterThanOrEqual(0);
+  expect(watched.campaigns[0].events).toEqual([{ state: 'finished', count: 1 }]);
+});
+it('allows a quick reply only on an explicit Meta format refusal', async () => {
+  const f = setup(),
+    real = f.api.send.bind(f.api);
+  const formats = [];
+  f.api.send = async (target, message) => {
+    formats.push(message.attachment ? 'button' : message.quick_replies ? 'quick_reply' : 'text');
+    if (message.attachment) throw new UnsupportedFormat('unsupported');
+    return real(target, message);
+  };
+  await f.start();
+  await f.call('watch', { confirm: true, seconds: 8 });
+  expect(formats).toEqual(['button', 'quick_reply', 'text']);
+});
+it.each([new Error('timeout'), new ProviderRefusal('denied'), new ProviderLimit('limit')])(
+  'never tries another send after ambiguous acceptance, permissions denial or rate limit',
+  async (error) => {
+    const f = setup();
+    let n = 0;
+    f.api.send = async () => {
+      n++;
+      throw error;
+    };
+    await f.start();
+    await f.call('watch', { confirm: true, seconds: 4 }).catch(() => {});
+    await f.call('watch', { confirm: true, seconds: 4 }).catch(() => {});
+    expect(n).toBe(1);
+  },
+);
+it('stops a foreground follow at the selected campaign end across bounded windows', async () => {
+  const f = setup(),
+    x = await f.call('preview');
+  await f.call('start', {
+    confirm: true,
+    start: 'now',
+    end: new Date(f.date + 8000).toISOString(),
+    pin: x.pin,
+    overlap_off: true,
+  });
+  const result = await followInstagramCampaign({ ...f.args, confirm: true }, f.options);
+  expect(result.campaigns[0].state).toBe('expired');
+});
+it('rejects offers with public replies, extra branches, other media and final credentials', async () => {
+  for (const change of [
+    (g) => {
+      g.trigger.public_reply = 'thanks';
+    },
+    (g) => {
+      g.trigger.media_id = '999';
+    },
+    (g) => {
+      g.edges.push({});
+    },
+    (g) => {
+      g.nodes[2].data.bubbles[0].text = 'https://someone:pw@example.org/';
+    },
+  ]) {
+    const f = fixture();
+    change(f.graph);
+    expect(() =>
+      offerFromDraft(
+        { id: f.flow, enabled: false, deleted: false, validation: [], graph: f.graph },
+        f.reel,
+        f.flow,
+      ),
+    ).toThrow();
+  }
+});
+it('requires a definitive formatting error and excludes scope, ambiguous and transient rejections', () => {
+  const parse =
+    (msg, extra = {}) =>
+    () =>
+      decodeProvider(JSON.stringify({ error: { code: 100, message: msg, ...extra } }), true);
+  expect(parse('This attachment template is not supported')).toThrow(UnsupportedFormat);
+  for (const fn of [
+    parse('Unsupported post request'),
+    parse('Button not supported for this account'),
+    parse('Button not supported', { is_transient: true }),
+  ]) {
+    expect(fn).toThrow();
+    expect(fn).not.toThrow(UnsupportedFormat);
+  }
+});
+it('caches one verified two-party conversation, anchors on accepted opening, rejects lookalike messages', async () => {
+  const api = Object.create(InstagramTransport.prototype);
+  api.owner = 'artist';
+  api.threads = new Map();
+  const calls = [];
+  const date = Date.UTC(2030, 0, 1),
+    iso = new Date(date).toISOString();
+  let messages = [
+    { id: 'tap', from: { id: '4' }, message: 'Show it', created_time: iso },
+    { id: 'open', from: { id: '3' } },
+  ];
+  api.proxy = async (path) => {
+    calls.push(path);
+    return {
+      data:
+        path === 'me/conversations'
+          ? [
+              {
+                id: 'thread',
+                participants: {
+                  data: [
+                    { username: 'artist', id: '3' },
+                    { username: 'reader', id: '4' },
+                  ],
+                },
+              },
+            ]
+          : messages,
+    };
+  };
+  const e = { recipient: '4', handle: 'reader', opening_mid: 'open', attempt_at: date - 1000 };
+  expect(await api.confirmation(e, 'Show it', date)).toEqual({ id: 'tap', at: date });
+  messages = [{ id: 'later', from: { id: '3' } }, ...messages];
+  expect(await api.confirmation(e, 'Show it', date)).toBeNull();
+  messages = [{ id: 'typed', from: { id: '4' }, message: 'Show it', created_time: iso }];
+  expect(await api.confirmation(e, 'Show it', date)).toBeNull();
+  expect(calls.filter((p) => p === 'me/conversations')).toHaveLength(1);
+});
+
+it('resumes only a durable explicit format rejection when the prior send budget ended at one', async () => {
+  const f = setup();
+  const actual = f.api.send.bind(f.api);
+  const wire = [];
+  f.api.send = (target, message) => {
+    if (message.attachment) {
+      wire.push('button');
+      throw new UnsupportedFormat('unsupported');
+    }
+    wire.push(message.quick_replies ? 'quick_reply' : 'text');
+    return actual(target, message);
+  };
+  await f.start();
+  await f.call('watch', { confirm: true, seconds: 4, max_sends: 1 });
+  expect(wire).toEqual(['button']);
+  await f.call('watch', { confirm: true, seconds: 8 });
+  expect(wire).toEqual(['button', 'quick_reply', 'text']);
+});
+
+it('paces ignored openings and reserves reads for new comments', async () => {
+  const f = setup();
+  let scans = 0,
+    polls = 0;
+  const previous = f.api.comments.bind(f.api);
+  f.api.comments = (...args) => {
+    scans++;
+    return previous(...args);
+  };
+  f.api.confirmation = async () => {
+    f.api.readCheck();
+    polls++;
+    return null;
+  };
+  const p = await f.call('preview');
+  await f.call('start', {
+    start: 'now',
+    end: new Date(f.date + 2 * 3600000).toISOString(),
+    pin: p.pin,
+    overlap_off: true,
+    confirm: true,
+  });
+  await runInstagramCampaign(
+    'watch',
+    { ...f.args, seconds: 300, max_reads: 120, confirm: true },
+    { ...f.options, idleMs: 30000 },
+  );
+  expect(polls).toBeGreaterThan(0);
+  expect(polls).toBeLessThan(45);
+  expect(scans).toBeGreaterThanOrEqual(9);
+  await f.sleep(45 * 60000);
+  const before = polls;
+  await runInstagramCampaign(
+    'watch',
+    { ...f.args, seconds: 300, max_reads: 120, confirm: true },
+    { ...f.options, idleMs: 30000 },
+  );
+  expect(polls - before).toBeLessThanOrEqual(1);
+});
+
+it('rejects unrelated sender and duplicate confirmations even when the title matches', async () => {
+  const api = Object.create(InstagramTransport.prototype);
+  api.owner = 'artist';
+  api.threads = new Map();
+  const at = Date.UTC(2030, 0, 1),
+    e = { recipient: '4', handle: 'reader', opening_mid: 'open', attempt_at: at - 1000 };
+  let messages = [];
+  api.proxy = async (path) => ({
+    data:
+      path === 'me/conversations'
+        ? [
+            {
+              id: 'thread',
+              participants: {
+                data: [
+                  { id: '3', username: 'artist' },
+                  { id: '4', username: 'reader' },
+                ],
+              },
+            },
+          ]
+        : messages,
+  });
+  const m = (id, actor) => ({
+    id,
+    from: { id: actor },
+    message: 'Show it',
+    created_time: new Date(at).toISOString(),
+  });
+  const opening = m('open', '3');
+  messages = [m('third', '5'), opening];
+  expect(await api.confirmation(e, 'Show it', at)).toBeNull();
+  messages = [m('first', '4'), m('duplicate', '4'), opening];
+  expect(await api.confirmation(e, 'Show it', at)).toBeNull();
+});
