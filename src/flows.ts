@@ -40,6 +40,8 @@ export interface FlowSend {
   status: "sending" | "sent" | "failed";
   url: string | null;
   urls: string | null;
+  fallback_choices: string | null;
+  created_at: number;
   mid: string | null;
   clicked_at: number | null;
   tapped_at: number | null;
@@ -188,6 +190,41 @@ async function post(token: string, recipient: Recipient, message: object): Promi
   });
 }
 
+type FallbackChoices = { typed: boolean; payloads: string[] };
+const choiceSuffix = (count: number, index: number) => count === 1 ? "" : String.fromCharCode(65 + index);
+
+const rejectedMessageType = (e: unknown) => e instanceof GraphRefusal && e.status === 400 && e.code === 100 &&
+  /unsupported|message type|template|not supported|quick.repl/i.test(e.message);
+
+async function commentReplyFallback(bubble: Bubble, quick: QuickReply[],
+  sendId: number, link: string, send: (message: object, echo: string) => ReturnType<typeof post>) {
+  const [opening] = fillLink([bubble.text], link);
+  const options = [
+    ...bubble.buttons.map(b => ({ title: b.title, payload: `${b.url === undefined ? "b" : "u"}:${sendId}:${b.id}` })),
+    ...quick.map(q => ({ title: q.title, payload: `q:${sendId}:${q.id}` })),
+  ].slice(0, bubble.buttons.length ? 3 : 13);
+  if (options.every(o => o.payload.startsWith("u:"))) {
+    // An opening with only URL buttons has no later choice to wait for.
+    const [text] = fillLink([[bubble.text, ...bubble.buttons.map(b => b.url)].filter(Boolean).join("\n")], link);
+    return { receipt: await send({ text }, text), text, choices: null };
+  }
+  const payloads = options.map(o => o.payload);
+  if (bubble.buttons.length) {
+    // Reuse each graph edge's original payload. An opening already sent as quick replies skips this retry.
+    const quick_replies = options.map(({ title, payload }) => ({ content_type: "text", title, payload }));
+    try {
+      const receipt = await send({ text: opening, quick_replies }, opening);
+      return { receipt, text: opening + "\n[buttons: " + options.map(o => o.title).join(" | ") + "]", choices: { typed: false, payloads } };
+    } catch (e) {
+      if (!rejectedMessageType(e)) throw e;
+    }
+  }
+  const instructions = options.map((o, i) => `Reply SEND ${sendId}${choiceSuffix(options.length, i)} for “${o.title}”.`).join("\n");
+  const prefix = opening.length + instructions.length + 2 <= 1000 ? opening + "\n\n" : "";
+  const text = prefix + instructions;
+  return { receipt: await send({ text }, text), text, choices: { typed: true, payloads } };
+}
+
 export interface Sent {
   mid: string;
   text: string;
@@ -216,33 +253,30 @@ export async function sendFlowMessage(
   const fail = (e: unknown) => env.DB.prepare(`UPDATE flow_sends SET status = 'failed', error = ?2 WHERE id = ?1`).bind(sendId, String(e)).run();
   let res: { recipient_id?: string; message_id: string };
   let text = built.text;
-  // Its echo can beat our insert: park the text it will echo as ("[template]" for button cards) so autonomy.ts
-  // doesn't take a flow send for the owner replying by hand.
-  await markOutgoing(env.DB, leadId, ["attachment" in built.message ? "[template]" : built.text], now);
+  let choices: FallbackChoices | null = null;
+  const send = async (message: object, echo: string) => {
+    await markOutgoing(env.DB, leadId, [echo], now);
+    return post(token, recipient, message);
+  };
   try {
-    res = await post(token, recipient, built.message);
-  } catch (e) {
-    // Meta only documents text for private replies to comments. If a template is refused there, a failed call
-    // doesn't use up the one reply: send the text with the links inline instead.
-    if (!(e instanceof GraphRefusal && e.status === 400 && e.code === 100 && /unsupported|message type|template|not supported/i.test(e.message)) || !("comment_id" in recipient) || !("attachment" in built.message || "quick_replies" in built.message)) {
-      await fail(e);
-      throw e;
-    }
-    const [plain] = fillLink([[b.text, ...Object.values(built.urls)].filter(Boolean).join("\n")], env.SKOOL_LINK);
-    await markOutgoing(env.DB, leadId, [plain], now);
     try {
-      res = await post(token, recipient, { text: plain });
-    } catch (e2) {
-      await fail(e2);
-      throw e2;
+      res = await send(built.message, "attachment" in built.message ? "[template]" : built.text);
+    } catch (e) {
+      if (!("comment_id" in recipient) || !rejectedMessageType(e) || (!b.buttons.length && !qrs.length)) throw e;
+      const fallback = await commentReplyFallback(b, qrs, sendId, env.SKOOL_LINK, send);
+      res = fallback.receipt;
+      text = fallback.text;
+      choices = fallback.choices;
     }
-    text = plain;
+  } catch (e) {
+    await fail(e);
+    throw e;
   }
   if (!res.message_id) throw new UncertainDelivery();
   // A private reply's recipient_id is the commenter's IGSID, which is what the thread is keyed on.
   const lead_id = res.recipient_id ?? leadId;
-  await env.DB.prepare(`UPDATE flow_sends SET status = 'sent', mid = ?2, url = ?3, urls = ?4, subscriber_id = ?5 WHERE id = ?1`)
-    .bind(sendId, res.message_id, built.url, Object.keys(built.urls).length ? JSON.stringify(built.urls) : null, lead_id)
+  await env.DB.prepare(`UPDATE flow_sends SET status = 'sent', mid = ?2, url = ?3, urls = ?4, subscriber_id = ?5, fallback_choices = ?6 WHERE id = ?1`)
+    .bind(sendId, res.message_id, built.url, Object.keys(built.urls).length ? JSON.stringify(built.urls) : null, lead_id, choices ? JSON.stringify(choices) : null)
     .run();
   return { mid: res.message_id, text, lead_id };
 }
@@ -480,18 +514,31 @@ export async function handleTap(env: FlowEnv, token: string, leadId: string, pay
   const go = payload.match(/^go:(\d+)$/);
   if (go) return startFlow(env, token, Number(go[1]), leadId, now);
   // n:<send> and q:<send>:<automation id> are what the old linear builder sent; they still work.
-  const tap = payload.match(/^(n|b|q):(\d+)(?::([A-Za-z0-9_-]+))?$/);
+  const tap = payload.match(/^(n|b|q|u):(\d+)(?::([A-Za-z0-9_-]+))?$/);
   if (!tap) return false;
   const send = await env.DB.prepare(`SELECT * FROM flow_sends WHERE id = ?1 AND subscriber_id = ?2`).bind(Number(tap[2]), leadId).first<FlowSend>();
   if (!send) return false;
+  const t = await getTrigger(env.DB, send.trigger_id);
+  if (!live(t)) return false;
+  const choices: FallbackChoices | null = send.fallback_choices ? JSON.parse(send.fallback_choices) : null;
+  if (choices && (send.status !== "sent" || !choices.payloads.includes(payload) || (t.published_at ?? 0) > send.created_at)) return false;
+  if (tap[1] === "u" && !choices) return false;
   const port = tap[1] === "n" ? "nx" : tap[3];
   if (!port) return false;
-  const first = await env.DB.prepare(`INSERT OR IGNORE INTO flow_taps (send_id, port, created_at) VALUES (?1, ?2, ?3)`).bind(send.id, port, now).run();
+  // A fallback is a choice of continuation: even simultaneous replies to different options can advance it only once.
+  const first = await env.DB.prepare(
+    "INSERT OR IGNORE INTO flow_taps (send_id, port, created_at) SELECT ?1, ?2, ?3 WHERE ?4 = 0 OR NOT EXISTS (SELECT 1 FROM flow_taps WHERE send_id = ?1)",
+  ).bind(send.id, port, now, choices ? 1 : 0).run();
   if (!first.meta.changes) return false;
   await env.DB.prepare(`UPDATE flow_sends SET tapped_at = COALESCE(tapped_at, ?2) WHERE id = ?1`).bind(send.id, now).run();
   if (tap[1] === "q" && /^\d+$/.test(port)) return Number(port) > 0 && startFlow(env, token, Number(port), leadId, now);
-  const t = await getTrigger(env.DB, send.trigger_id);
-  if (!live(t)) return false;
+  if (tap[1] === "u") {
+    const url = (JSON.parse(send.urls ?? "{}") as Record<string,string>)[port];
+    if (!url) return false;
+    const sent = await sendFlowMessage(env, token, { id: leadId }, leadId, t.id, send.node_id!, 0, { text: url, buttons: [] }, [], now);
+    await recordBot(env.DB, leadId, sent.text, sent.mid, now).run();
+    return true;
+  }
   const node = send.node_id ?? (send.step_id ? `s${send.step_id}` : "m0");
   return walk(await makeRun(env, token, t, leadId, now), node, port);
 }
@@ -502,9 +549,23 @@ export async function handleTap(env: FlowEnv, token: string, leadId: string, pay
 export async function handleInboundFlow(env: Env, token: string, ev: MetaEvent, sig: Signal | undefined, isNew: boolean, now: number): Promise<boolean> {
   if (sig?.payload && (await handleTap(env, token, ev.lead_id, sig.payload, now))) return true;
   if (sig?.payload) return false; // a tap that did nothing is still not a keyword message
-  if (await startTestRun(env, token, ev.lead_id, sig?.text ?? ev.text, now)) return true;
-  const sources = sig?.mention ? ["mention"] : sig?.story ? ["story", "dm"] : ["dm"];
   const text = sig?.text ?? ev.text;
+  const code = !sig?.story && !sig?.mention && /^SEND ([1-9]\d{0,14})([A-M]?)$/i.exec(text.trim());
+  if (code) {
+    const row = await env.DB.prepare("SELECT fallback_choices FROM flow_sends WHERE id=? AND subscriber_id=? AND status='sent'")
+      .bind(Number(code[1]), ev.lead_id).first<{ fallback_choices: string | null }>();
+    const choices: FallbackChoices | null = row?.fallback_choices ? JSON.parse(row.fallback_choices) : null;
+    if (choices?.typed) {
+      const letter = code[2].toUpperCase();
+      const payload = choices.payloads.find((_, i) => choiceSuffix(choices.payloads.length, i) === letter);
+      if (payload) {
+        await handleTap(env, token, ev.lead_id, payload, now);
+        return true;
+      }
+    }
+  }
+  if (await startTestRun(env, token, ev.lead_id, text, now)) return true;
+  const sources = sig?.mention ? ["mention"] : sig?.story ? ["story", "dm"] : ["dm"];
   const { results } = await env.DB.prepare(`SELECT * FROM triggers WHERE enabled = 1 AND deleted_at IS NULL AND source IN (SELECT value FROM json_each(?1)) ORDER BY id`)
     .bind(JSON.stringify(sources))
     .all<Trigger>();
