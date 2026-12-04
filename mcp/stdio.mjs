@@ -2,6 +2,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createServer, connection } from './server.mjs';
 
 import { hostedCredentials } from './hosted-profile.mjs';
+import { refreshYoutube } from './youtube-refresh.mjs';
 import { localInstagram } from './local-instagram.mjs';
 
 const explicitUrl = process.env.MAGICWORD_URL;
@@ -26,4 +27,4 @@ if (hosted?.composio) {
   call = withComposio(call, hosted.composio);
 }
 const localCampaigns = localInstagram('stdio', hosted, process.env);
-await createServer(call, process.env.MAGICWORD_READ_ONLY === '1', localCampaigns).connect(new StdioServerTransport());
+await createServer(call, process.env.MAGICWORD_READ_ONLY === '1', localCampaigns, refreshYoutube).connect(new StdioServerTransport());
