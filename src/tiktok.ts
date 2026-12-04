@@ -43,6 +43,18 @@ export function tikTokEvents(input: unknown, env: Env) {
 
 export type TikTokCard = { question: string; title: string; id: string };
 export async function sendTikTok(env: Env, conversation: string, text: string, card?: TikTokCard) {
+  return postTikTokMessage(env, { recipient_type: 'CONVERSATION', recipient: conversation,
+    ...(card ? { message_type: 'TEMPLATE', template: { type: 'QA_BUTTON_CARD', title: card.question,
+      buttons: [{ type: 'REPLY', title: card.title, id: card.id }] } } : { message_type: 'TEXT', text: { body: text } }),
+  });
+}
+
+export function sendTikTokComment(env: Env, commentId: string, text: string) {
+  return postTikTokMessage(env, { direct_reply: { reply_type: 'COMMENT_REPLY', comment_reply: { comment_id: commentId } },
+    message_type: 'TEXT', text: { body: text } });
+}
+
+async function postTikTokMessage(env: Env, message: Record<string, unknown>) {
   const unknown = { state: 'unknown' as const, provider_id: null };
   let token: string;
   try { token = await tikTokToken(env); } catch { return { state: 'rejected' as const, provider_id: null }; }
@@ -50,11 +62,7 @@ export async function sendTikTok(env: Env, conversation: string, text: string, c
     const res = await fetch('https://business-api.tiktok.com/open_api/v1.3/business/message/send/', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { 'Access-Token': token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        business_id: env.TIKTOK_BUSINESS_ID, recipient_type: 'CONVERSATION', recipient: conversation,
-        ...(card ? { message_type: 'TEMPLATE', template: { type: 'QA_BUTTON_CARD', title: card.question,
-          buttons: [{ type: 'REPLY', title: card.title, id: card.id }] } } : { message_type: 'TEXT', text: { body: text } }),
-      }),
+      body: JSON.stringify({ business_id: env.TIKTOK_BUSINESS_ID, ...message }),
     });
     if (res.status >= 500) return unknown;
     if (!res.ok) return { state: 'rejected' as const, provider_id: null };

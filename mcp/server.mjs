@@ -484,6 +484,13 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     (a) => call('/admin/api/channels/page-comments', { method: 'POST', json: a }),
     'live',
   );
+  view('tiktok_comment_rules', 'Read the connected TikTok account’s video-specific high-intent comment rules or its latest send receipts.', {
+    view: z.enum(['rules', 'receipts']).optional(),
+  }, 'channels/tiktok-comments');
+  tool('save_tiktok_comment_rule', 'Draft or explicitly enable one text DM for eligible high-intent comments on one owned TikTok video.', {
+    business_id: short, video_id: z.string().regex(/^\d{1,30}$/), keyword: z.string().min(1).max(200),
+    reply: z.string().min(1).max(6000), enabled: z.boolean().default(false), confirm: z.literal(true).optional(),
+  }, (a) => call('/admin/api/channels/tiktok-comments', { method: 'POST', json: a }), 'live');
   view('tiktok_live_conversations', 'Read conversation IDs and last-message times from the authorized TikTok business account.', {
     type: z.enum(['SINGLE', 'STRANGER']).optional(), limit: paging.limit, cursor: z.number().int().nonnegative().optional(),
   }, 'channels/tiktok-conversations');
