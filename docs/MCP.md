@@ -78,3 +78,41 @@ Use `tools/list` for the current names, argument schemas and effect annotations.
 The acceptance suite uses the official MCP client over both transports. Each hosted assistant still needs its own account, authorization flow and connection test.
 
 An assistant with terminal access can also operate an installed Cloudflare deployment directly from the checkout. Run `node scripts/fc.mjs list` to find a flow and `node scripts/fc.mjs show ID` to read its draft, keyword, destination and counts. The hosted installer stores the owner credentials locally. Keep them there. These commands operate the Magic Word account; automations saved in Meta Business Suite are managed in its browser interface.
+
+## Shell access to MCP tools
+
+An agent with a terminal can use every tool its local MCP connection exposes. Run the following from the checkout. The CLI prints the result to standard output and returns a nonzero exit code on errors. Its tool list follows the selected account and read-only settings.
+
+```sh
+npm run --silent agent -- list
+npm run --silent agent -- describe instagram_campaign_preview
+npm run --silent agent -- call status
+npm run --silent agent -- call channel_connections
+npm run --silent agent -- call get_flow '{"id":1}'
+```
+
+Use `call TOOL -` to read a JSON object from standard input. A text-only chat needs a connected MCP client or an authorized terminal to take actions.
+
+## Instagram comment, button and link
+
+1. Run `npm run instagram -- simulate`, or call `instagram_campaign_simulate` through local MCP. The fixture checks that a matching comment gets an attached button and the matching response gets one link. It makes zero external requests.
+2. Call `instagram_campaign_capabilities` to see what this connection can do. For an always-on campaign with signed Meta webhooks, use the hosted flow editor or its MCP tools. Connect the trigger to a message with a reply button, then connect that button directly to the message with your HTTPS link. With no delay node between them, Magic Word processes the response as it arrives.
+3. For the local connector, deploy your console and run `npm run connect:host -- --composio` using the owner’s authorized Instagram connection. Keep the hosted flow disabled. Create a comment-triggered draft with one exact keyword, one opening reply button, and one final text message containing the destination. Include the button label in the opener so people on Instagram Web can type it. Use `instagram_live_media` to find the intended reel’s numeric media ID and `list_flows` to find the draft.
+4. Preview the reel and flow. Check the displayed owner, permalink, keyword, opening, label and final destination. Save the returned `pin`, which identifies this version of the draft. Obtain the owner’s approval for the reel, offer and active window and check for an overlapping rule in Meta Business Suite or another service.
+5. Start that selection, then keep the foreground listener running on the machine with the Instagram connection. It sends the opening as a private reply to the comment and the link only after the recipient’s matching response. A stopped machine cannot poll. Use the signed webhook route for sustained high-volume traffic.
+
+The shell commands below use variables for the reel ID, flow ID, preview pin and an end time with a timezone. The last two commands authorize real deliveries.
+
+```sh
+npm run instagram -- preview --reel "$REEL" --flow "$FLOW"
+npm run instagram -- start --reel "$REEL" --flow "$FLOW" --pin "$PIN" --start now --end "$END" --overlap-off --confirm
+npm run instagram -- follow --reel "$REEL" --flow "$FLOW" --confirm
+```
+
+An MCP client uses `instagram_campaign_preview`, `instagram_campaign_start` and repeated `instagram_campaign_watch` calls during the approved window. `instagram_campaign_status` reports accepted sends and timings. `instagram_campaign_stop` ends the selection. The CLI provides the same `status` and `stop` commands. Delivery time depends on provider latency, traffic and rate limits. A provider acceptance timestamp measures a different event from the message appearing on a phone.
+
+### Remote MCP access to the connector
+
+For a client that only speaks HTTPS MCP, run the [Node gateway](#remote-clients-and-chatgpt) **on the machine with the authorized connection**. Set `MAGICWORD_INSTAGRAM_RUNNER=1` for the gateway, configure the HTTPS proxy and owner authentication, then start `npm run mcp:http`. It uses the private hosted profile selected by `connect:host`. Set `MAGICWORD_HOSTED_PROFILE` if you keep it in another location. Use the same private `MAGICWORD_RUNNER_DIR` for the CLI, stdio and the gateway if you override its default. The owner’s provider credentials stay on that machine.
+
+From the remote client, call `instagram_campaign_capabilities`, preview the reel and verify its permalink. A read-only credential permits inspection. A write-authorized connection can start, watch and stop a campaign. Cloudflare’s built-in HTTPS MCP controls its native webhook flows and reports when the optional listener needs an owner-operated gateway.

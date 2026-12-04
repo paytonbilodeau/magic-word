@@ -1,5 +1,11 @@
 # Magic Word releases
 
+## 0.4.0
+
+- A comment on a selected Instagram reel can open an attached reply button and deliver a link after the recipient responds. The optional local Instagram connector includes a foreground listener, a credential-free simulation and delivery timings.
+- Shell clients can discover, inspect and call MCP tools. Local MCP clients and an owner-operated HTTPS gateway can control the same Instagram campaign.
+- TikTok Business Messaging supports a Q&A card and one follow-up on eligible inbound keyword DMs. Each offer has its own button and destination.
+
 ## 0.3.0
 
 - Cloudflare serves authenticated MCP and the browser console at one HTTPS origin. The installer creates an independent owner token and keeps the credential file owner-only.

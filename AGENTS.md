@@ -1,5 +1,7 @@
 # Set up Magic Word for this AI
 
+For a comment followed by an attached button and a separate link, run `npm run instagram -- simulate`. Check `instagram_campaign_capabilities` on the user’s connection. Follow the [button workflow](docs/MCP.md#instagram-comment-button-and-link) to preview the selected reel and message pair. For TikTok, check `channel_connections` and the [provider requirements](docs/CHANNELS.md#tiktok-business-messaging). An agent with shell access can discover and call the same tools using `npm run --silent agent -- list`.
+
 When the goal is an Instagram keyword and a first private reply, use an authorized browser to check the [Business Suite setup](SETUP.md#instagram-keyword-replies-in-meta-business-suite). Select the combined Page and Instagram profile, check for **Comment to message**, and follow the unique-keyword test there. Saving an edit can turn a rule on. Reload the Automations list after every save, correct an unexpected switch immediately, and confirm it by reloading again. Keep an existing hosted setup available if the user also wants MCP control or Magic Word delivery records.
 
 When the user gives you this repository URL and asks to install Magic Word for their AI, carry the installation through the first verified example.
