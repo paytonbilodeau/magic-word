@@ -7,6 +7,7 @@
 // something the flow didn't answer.
 
 import { markOutgoing } from "./autonomy";
+import { chooseKeywordRule } from "./keyword-rules";
 import { matches, type Trigger } from "./comments";
 import * as db from "./db";
 import { logError } from "./health";
@@ -602,20 +603,25 @@ export async function handleInboundFlow(env: Env, token: string, ev: MetaEvent, 
   if (!sig?.story && !sig?.mention && !ev.attachments.length) {
     const options = await openingTitleMatches(env.DB, ev.lead_id, text, ev.at, now);
     if (options.length) {
-      const explicit = results.find(t => t.keyword.split(",").some(k => k.trim() !== "*" && matches(k, text)));
-      if (explicit) return startFlow(env, token, explicit.id, ev.lead_id, now, text);
+      const explicit = chooseKeywordRule(results, text, false);
+      if (explicit.ambiguous) return true;
+      if (explicit.rule) return startFlow(env, token, explicit.rule.id, ev.lead_id, now, text);
       if (options.length === 1 && options[0].tapped_at === null) await handleTap(env, token, ev.lead_id, options[0].payload, now);
       return true;
     }
   }
-  const found = sources
-    .flatMap((s) =>
-      results
-        .filter((t) => t.source === s && (s !== "story" || !t.media_id || t.media_id === sig?.storyId))
-        .sort((a, b) => Number(!a.media_id) - Number(!b.media_id)),
-    )
-    .find((t) => t.source === "mention" || matches(t.keyword, text));
-  if (found) return startFlow(env, token, found.id, ev.lead_id, now, text);
+  for (const source of sources) {
+    const candidates = results.filter(t => t.source === source);
+    if (source === "mention" && candidates.length) return startFlow(env, token, candidates[0].id, ev.lead_id, now, text);
+    const scopes = source === "story"
+      ? [candidates.filter(t => t.media_id && t.media_id === sig?.storyId), candidates.filter(t => !t.media_id)]
+      : [candidates];
+    for (const scope of scopes) {
+      const hit = chooseKeywordRule(scope, text);
+      if (hit.ambiguous) return true;
+      if (hit.rule) return startFlow(env, token, hit.rule.id, ev.lead_id, now, text);
+    }
+  }
   if (!isNew) return false;
   const welcome = await env.DB.prepare(`SELECT id FROM triggers WHERE enabled = 1 AND deleted_at IS NULL AND source = 'welcome' ORDER BY id LIMIT 1`).first<{ id: number }>();
   return welcome ? startFlow(env, token, welcome.id, ev.lead_id, now, text) : false;

@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { sendTikTok, tikTokConversations, tikTokEvents, verifyTikTok } from './tiktok';
 import { pageCommentRules, processPageComments } from './page_comments';
 import { processTikTokComment, tikTokCommentRules } from './tiktok-comments';
-import { matches } from './comments';
+import { aliasInput, chooseKeywordRule, readAliases } from './keyword-rules';
+import { normalizeAliases } from './keywords.mjs';
 import { verifySignature } from './meta';
 import type { Env } from './setter';
 
@@ -202,9 +203,9 @@ export async function channelWebhook(req: Request, env: Env, channel: Channel, n
       continue;
     }
     const rules = await env.DB.prepare(
-      'SELECT id,keyword,reply,tiktok_question,tiktok_button FROM channel_rules WHERE channel=?1 AND enabled=1 ORDER BY id',
-    ).bind(channel).all<{ id: number; keyword: string; reply: string; tiktok_question?: string; tiktok_button?: string }>();
-    const rule = rules.results.find((r) => matches(r.keyword, m.text));
+      'SELECT id,keyword,aliases,reply,tiktok_question,tiktok_button FROM channel_rules WHERE channel=?1 AND enabled=1 ORDER BY id',
+    ).bind(channel).all<{ id: number; keyword: string; aliases: string; reply: string; tiktok_question?: string; tiktok_button?: string }>();
+    const { rule } = chooseKeywordRule(rules.results, m.text);
     const active = Boolean(rule && fresh);
     const card = active && channel === 'tiktok' && rule?.tiktok_question && rule.tiktok_button
       ? { id: crypto.randomUUID(), question: rule.tiktok_question, title: rule.tiktok_button } : undefined;
@@ -221,6 +222,7 @@ export async function channelWebhook(req: Request, env: Env, channel: Channel, n
 const ruleInput = z.object({
   channel: channelType,
   keyword: z.string().trim().min(1).max(200),
+  aliases: aliasInput.optional(),
   reply: z.string().trim().min(1).max(1000),
   enabled: z.boolean(),
   confirm: z.boolean().optional(),
@@ -241,7 +243,7 @@ export async function channelAdmin(req: Request, env: Env, op: string, now = Dat
     if (op === 'connections')
       return Response.json(Object.fromEntries(channelType.options.map((k) => [k, configured(k, env)])));
     if (op === 'rules')
-      return Response.json((await env.DB.prepare('SELECT * FROM channel_rules ORDER BY id').all()).results);
+      return Response.json((await env.DB.prepare('SELECT * FROM channel_rules ORDER BY id').all<{ keyword: string; aliases: string }>()).results.map(r => ({ ...r, aliases: readAliases(r) })));
     if (op === 'inbox') {
       const offset = Math.max(0, Number(q.get('offset')) || 0);
       const rows = await env.DB.prepare(
@@ -263,9 +265,14 @@ export async function channelAdmin(req: Request, env: Env, op: string, now = Dat
         return new Response('Confirm before activating a TikTok reply', { status: 400 });
       return Response.json(
         await env.DB.prepare(
-          'INSERT INTO channel_rules(channel,keyword,reply,enabled,tiktok_question,tiktok_button) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(channel,keyword) DO UPDATE SET reply=excluded.reply,enabled=excluded.enabled,tiktok_question=excluded.tiktok_question,tiktok_button=excluded.tiktok_button RETURNING id,enabled',
+          `INSERT INTO channel_rules(channel,keyword,aliases,reply,enabled,tiktok_question,tiktok_button)
+           VALUES(?1,COALESCE((SELECT keyword FROM channel_rules WHERE channel=?1 AND keyword=?2 COLLATE NOCASE ORDER BY (keyword=?2) DESC,id LIMIT 1),?2),
+             COALESCE(?7,'[]'),?3,?4,?5,?6)
+           ON CONFLICT(channel,keyword) DO UPDATE SET aliases=COALESCE(?7,channel_rules.aliases),reply=excluded.reply,
+             enabled=excluded.enabled,tiktok_question=excluded.tiktok_question,tiktok_button=excluded.tiktok_button RETURNING id,enabled`,
         )
-          .bind(a.channel, a.keyword, a.reply, Number(a.enabled), a.tiktok_opening?.question ?? null, a.tiktok_opening?.button ?? null)
+          .bind(a.channel, a.keyword, a.reply, Number(a.enabled), a.tiktok_opening?.question ?? null, a.tiktok_opening?.button ?? null,
+            a.aliases === undefined ? null : JSON.stringify(normalizeAliases(a.aliases, a.keyword)))
           .first(),
       );
     }

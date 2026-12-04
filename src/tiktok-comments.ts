@@ -1,7 +1,8 @@
 // TikTok's signed high-intent notification identifies a comment but omits its video ID.
 import { z } from 'zod';
 import type { Env } from './setter';
-import { matches } from './comments';
+import { aliasInput, readAliases } from './keyword-rules';
+import { matchesKeywords, normalizeAliases } from './keywords.mjs';
 import { hmacHex } from './meta';
 import { tikTokToken } from './tiktok-grant';
 import { sendTikTokComment } from './tiktok';
@@ -17,6 +18,7 @@ const ruleInput = z.object({
     .min(1)
     .max(200)
     .refine((v) => !v.split(',').some((k) => !k.trim() || k.trim() === '*')),
+  aliases: aliasInput.optional(),
   reply: z.string().trim().min(1).max(6000),
   enabled: z.boolean().default(false),
   confirm: z.boolean().optional(),
@@ -49,7 +51,7 @@ const commentList = z.object({
     }),
   ),
 });
-type Rule = { id: number; video_id: string; keyword: string; reply: string; since: number; revision: number };
+type Rule = { id: number; video_id: string; keyword: string; aliases: string; reply: string; since: number; revision: number };
 const day = 86_400_000;
 
 async function readApi(env: Env, path: string, params: Record<string, string>) {
@@ -84,8 +86,9 @@ export async function tikTokCommentRules(req: Request, env: Env, now: number) {
     const receipts = new URL(req.url).searchParams.get('view') === 'receipts';
     const sql = receipts
       ? 'SELECT a.comment_id,r.video_id,a.rule_id,a.at,a.state,a.provider_id FROM tiktok_comment_attempts a JOIN tiktok_comment_rules r ON r.id=a.rule_id WHERE a.business_id=?1 ORDER BY a.at DESC LIMIT 50'
-      : 'SELECT id,business_id,video_id,keyword,reply,enabled,since FROM tiktok_comment_rules WHERE business_id=?1 ORDER BY video_id,id';
-    return Response.json((await env.DB.prepare(sql).bind(business).all()).results);
+      : 'SELECT id,business_id,video_id,keyword,aliases,reply,enabled,since FROM tiktok_comment_rules WHERE business_id=?1 ORDER BY video_id,id';
+    const { results } = await env.DB.prepare(sql).bind(business).all<{ keyword: string; aliases: string }>();
+    return Response.json(receipts ? results : results.map(r => ({ ...r, aliases: readAliases(r) })));
   }
   if (req.method !== 'POST') return new Response('GET or POST required', { status: 405 });
   const parsed = ruleInput.safeParse(await req.json().catch(() => null));
@@ -109,14 +112,14 @@ export async function tikTokCommentRules(req: Request, env: Env, now: number) {
   }
   const saved = await env.DB.prepare(
     `
-    INSERT INTO tiktok_comment_rules(business_id,video_id,keyword,reply,enabled,since,revision)
-    VALUES(?1,?2,?3,?4,?5,?6,(SELECT COALESCE(MAX(revision),0)+1 FROM tiktok_comment_rules WHERE business_id=?1))
-    ON CONFLICT(business_id,video_id,keyword) DO UPDATE SET reply=excluded.reply, enabled=excluded.enabled,
-      revision=CASE WHEN enabled=excluded.enabled AND reply=excluded.reply THEN revision ELSE excluded.revision END,
-      since=CASE WHEN enabled=excluded.enabled AND reply=excluded.reply THEN since ELSE excluded.since END
+    INSERT INTO tiktok_comment_rules(business_id,video_id,keyword,reply,enabled,since,revision,aliases)
+    VALUES(?1,?2,COALESCE((SELECT keyword FROM tiktok_comment_rules WHERE business_id=?1 AND video_id=?2 AND keyword=?3 COLLATE NOCASE ORDER BY (keyword=?3) DESC,id LIMIT 1),?3),?4,?5,?6,(SELECT COALESCE(MAX(revision),0)+1 FROM tiktok_comment_rules WHERE business_id=?1),COALESCE(?7,'[]'))
+    ON CONFLICT(business_id,video_id,keyword) DO UPDATE SET reply=excluded.reply, enabled=excluded.enabled, aliases=COALESCE(?7,tiktok_comment_rules.aliases),
+      revision=CASE WHEN enabled=excluded.enabled AND reply=excluded.reply AND aliases=COALESCE(?7,aliases) THEN revision ELSE excluded.revision END,
+      since=CASE WHEN enabled=excluded.enabled AND reply=excluded.reply AND aliases=COALESCE(?7,aliases) THEN since ELSE excluded.since END
     RETURNING id,business_id,video_id,enabled,since`,
   )
-    .bind(r.business_id, r.video_id, r.keyword, r.reply, Number(r.enabled), now)
+    .bind(r.business_id, r.video_id, r.keyword, r.reply, Number(r.enabled), now, r.aliases === undefined ? null : JSON.stringify(normalizeAliases(r.aliases, r.keyword)))
     .first();
   return Response.json(saved);
 }
@@ -150,13 +153,13 @@ export async function processTikTokComment(input: unknown, env: Env, now: number
     return false;
   const rules = (
     await env.DB.prepare(
-      `SELECT id,video_id,keyword,reply,since,
+      `SELECT id,video_id,keyword,aliases,reply,since,
     (SELECT MAX(revision) FROM tiktok_comment_rules WHERE business_id=?1) AS revision
     FROM tiktok_comment_rules WHERE business_id=?1 AND enabled=1 ORDER BY id`,
     )
       .bind(business)
       .all<Rule>()
-  ).results.filter((r) => matches(r.keyword, c.comment_text));
+  ).results.filter((r) => matchesKeywords(r.keyword, c.comment_text, readAliases(r)));
   if (!rules.length) return false;
   const seen = await env.DB.prepare(
     'SELECT 1 FROM tiktok_comment_attempts WHERE business_id=?1 AND comment_id=?2',

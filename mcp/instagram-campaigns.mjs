@@ -26,7 +26,7 @@ export function registerInstagramCampaigns(tool, local, readOnly) {
   const run = action => (args, extra) => local.run(action, args, { signal: extra?.signal });
   tool('instagram_campaign_simulate', 'Exercise the Instagram comment-and-reply sequence with a local fixture. Contacts, credentials and live deliveries are excluded.', {}, run('simulate'));
   if (!ready) return;
-  tool('instagram_campaign_preview', 'Verify the selected reel and saved automation, inspect the messages and get the exact pin needed for start. Sends nothing.', selection, run('preview'));
+  tool('instagram_campaign_preview', 'Verify the selected reel and saved automation, inspect its keyword, aliases, match mode and messages, and get the exact pin needed for start. Sends nothing.', selection, run('preview'));
   tool('instagram_campaign_status', 'Read the local runner’s campaign state and delivery counts.', {
     reel: selection.reel.optional(), flow: selection.flow.optional(),
   }, (args, extra) => {

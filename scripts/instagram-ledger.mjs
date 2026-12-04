@@ -42,6 +42,7 @@ export function openLedger(directory) {
       WHERE state IN ('opening_attempt','format_refused','waiting','delivery_attempt','unknown');
     CREATE UNIQUE INDEX IF NOT EXISTS pending_recipient ON event(scope,recipient)
       WHERE state IN ('opening_attempt','format_refused','waiting','delivery_attempt','unknown');
+    CREATE TABLE IF NOT EXISTS ambiguous_comment(scope TEXT NOT NULL, comment TEXT NOT NULL, PRIMARY KEY(scope,comment));
     CREATE TABLE IF NOT EXISTS attempt(scope TEXT,comment TEXT,stage TEXT,format TEXT,at INTEGER,state TEXT,finished INTEGER,
       PRIMARY KEY(scope,comment,stage,format));
     CREATE TABLE IF NOT EXISTS usage(scope TEXT,at INTEGER,kind TEXT);

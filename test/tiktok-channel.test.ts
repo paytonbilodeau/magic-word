@@ -130,3 +130,22 @@ it('reads only the selected account and projects the official conversation list 
   const response = await channelAdmin(new Request('https://worker.invalid/admin/api/channels/tiktok-conversations?type=STRANGER&limit=3&cursor=5&business_id=foreign'), e, 'tiktok-conversations');
   expect(await response.json()).toEqual({ has_more: true, cursor: 8, conversations: [{ conversation_id: 'opaque', update_time: now }] });
 });
+
+it('keeps one TikTok DM rule across casing updates; only explicit aliases match and ambiguous aliases stay silent', async () => {
+  const e = env();
+  const fetcher = vi.fn(async () => Response.json({code:0,data:{message:{message_id:'got'}}}));
+  vi.stubGlobal('fetch',fetcher);
+  const save = async (keyword: string, aliases?: string[]) => channelAdmin(new Request('https://worker.invalid/admin/api/channels/rule',{
+    method:'POST',body:JSON.stringify({channel:'tiktok',keyword,aliases,reply:'offer',enabled:true,confirm:true})
+  }),e,'rule',now);
+  const send = async (id: string, text: string) => channelWebhook(await request(envelope({...textDM,message_id:id,text:{body:text}})),e,'tiktok',now);
+  expect((await save('GUIDE',['Giude','GIUDE','Guide'])).status).toBe(200);
+  await save('guide');
+  const read = () => channelAdmin(new Request('https://worker.invalid/admin/api/channels/rules'),e,'rules',now).then(r=>r.json());
+  expect(await read()).toMatchObject([{keyword:'GUIDE',aliases:['Giude']}]);
+  await send('sub','biggiudebook'); await send('typo','gudie');
+  await send('hit','GiUdE, please'); expect(fetcher).toHaveBeenCalledTimes(1);
+  await save('other',['giude']); await send('collision','giude'); expect(fetcher).toHaveBeenCalledTimes(1);
+  await save('guide',[]); await send('now-unique','giude'); expect(fetcher).toHaveBeenCalledTimes(2);
+  expect((await save('guide',['*'])).status).toBe(400);
+});

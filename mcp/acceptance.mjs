@@ -51,6 +51,7 @@ test('real stdio client operates the default offline store and reopens its data'
   assert.equal(simulation.external_requests, 0);
   assert.equal(simulation.deliveries, 1);
   assert.equal(simulation.provider_messages_simulated, 2);
+  assert.equal(simulation.matched_alias, 'prnt');
   assert.ok(names.includes('instagram_campaign_simulate'));
   assert.ok(!names.includes('instagram_campaign_watch'));
 
@@ -88,13 +89,28 @@ test('real stdio client operates the default offline store and reopens its data'
   assert.ok(id > 6);
   await ok(c, 'rename_flow', { id, name: 'Acceptance flow' });
   const { graph } = await ok(c, 'get_flow', { id });
-  graph.trigger.keyword = 'MAGICTEST';
+  graph.trigger.keyword = 'MAGICTEST, sample phrase';
+  graph.trigger.aliases = ['Magictset', 'MAGICTSET', 'Trial Package', 'Sample Guide'];
   graph.trigger.media_id = null;
   await ok(c, 'save_draft', { id, graph });
   await fails(c, 'publish_flow', { id });
   await ok(c, 'publish_flow', { id, confirm: true });
   assert.equal((await ok(c, 'match_comment', { text: 'magictest please' })).matched.id, id);
+  assert.deepEqual((await ok(c, 'get_flow', { id })).graph.trigger.aliases, ['Magictset', 'Trial Package', 'Sample Guide']);
+  assert.equal((await ok(c, 'match_comment', { text: 'Send TRIAL-package!' })).matched.id, id);
+  assert.equal((await ok(c, 'match_comment', { text: 'Send SAMPLE-guide!' })).matched, null);
+  assert.equal((await ok(c, 'match_comment', { text: 'magictsets' })).matched, null);
   assert.equal((await ok(c, 'match_comment', { text: 'unmatched example' })).matched, null);
+  await fails(c, 'preview_dm_keyword', { id, text: 'guide' });
+  const dm = await ok(c, 'create_flow', { template: 'dm' });
+  const { graph: dmGraph } = await ok(c, 'get_flow', { id: dm.id });
+  dmGraph.trigger.keyword = 'WORKBOOK';
+  dmGraph.trigger.aliases = ['study guide'];
+  await ok(c, 'save_draft', { id: dm.id, graph: dmGraph });
+  for (const [text, matched] of [['STUDY guide!', true], ['workbookcase', false]]) {
+    assert.deepEqual(await ok(c, 'preview_dm_keyword', { id: dm.id, text }), { id: dm.id, matched, delivered: false });
+  }
+  assert.equal((await ok(c, 'get_flow', { id: dm.id })).enabled, false);
   await ok(c, 'flow_audience', { id, set: 'clicked' });
   await ok(c, 'tag_flow_audience', { id, set: 'all', tag: 'demo' });
   await ok(c, 'test_flow', { id });
@@ -281,6 +297,7 @@ test('OAuth discovery, owner binding, write scopes and resource audience', async
     assert.equal(rehearsal.external_requests, 0);
     assert.equal(rehearsal.deliveries, 1);
     assert.equal(rehearsal.provider_messages_simulated, 2);
+    assert.equal(rehearsal.matched_alias, 'prnt');
     if (access === 'write') {
       const changed = JSON.parse(readFileSync(profile, 'utf8'));
       changed.composio.accounts.instagram = 'another-account';

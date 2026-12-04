@@ -637,3 +637,26 @@ describe("ice breakers and main menu", () => {
     expect(calls.filter((c) => c.url.endsWith("/me/messenger_profile")).at(-1)).toMatchObject({ method: "DELETE", body: { fields: ["ice_breakers"] } });
   });
 });
+
+it("matches explicit aliases on signed Instagram DMs and comments, preserving word boundaries and offer scope", async () => {
+  const env = await connected();
+  const dmFlow = await addAuto(env, { source: "dm", keyword: "design, artwork", dm: "DM offer" });
+  const commentFlow = await addAuto(env, { source: "comment", keyword: "guide", media_id: "reel1", dm: "comment offer" });
+  for (const id of [dmFlow, commentFlow]) await env.DB.prepare("UPDATE triggers SET aliases=?1 WHERE id=?2").bind('["Dsign","design help"]',id).run();
+  await post(env, dm("neg", { text: "redsigner" }));
+  await post(env, comment("undsignable", "neg-comment"));
+  expect(sent()).toEqual([]);
+  await post(env, dm("alias", { text: "Can I get DSIGN?" }));
+  await post(env, comment("Design-help!", "alias-comment"));
+  expect(sent()).toEqual([{ text: "DM offer" }, { text: "comment offer" }]);
+});
+
+it("suppresses an ambiguous Instagram alias without falling through to welcome or another offer", async () => {
+  const env = await connected();
+  const id = await addAuto(env, { keyword: "alpha", dm: "first" });
+  await env.DB.prepare("UPDATE triggers SET aliases=?1 WHERE id=?2").bind('["shared"]',id).run();
+  await addAuto(env,{ keyword: "shared", dm:"second" });
+  await addAuto(env,{ source: "welcome", dm: "welcome" });
+  await post(env,dm("collision",{text:"SHARED"}));
+  expect(sent()).toEqual([]);
+});

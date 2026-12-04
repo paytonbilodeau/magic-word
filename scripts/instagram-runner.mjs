@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomic, expire, openLedger, status } from './instagram-ledger.mjs';
+import { matchesKeywords, normalizeAliases, normalizeKeyword } from '../src/keywords.mjs';
 import {
   check,
   InstagramTransport,
@@ -30,6 +31,12 @@ const textValue = (s, max) =>
   typeof s === 'string' && s.trim().length > 0 && s.length <= max && !s.includes('{{');
 const nowISO = (s) => (typeof s === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(s) ? Date.parse(s) : NaN);
 
+// A single keyword keeps the exact whole-comment behavior used by already-approved campaigns.
+function matchesCampaign(words, comment) {
+  if (typeof comment !== 'string') return false;
+  return words.includes(',') ? matchesKeywords(words, comment) : user(comment.trim()) === user(words);
+}
+
 export function offerFromDraft(row, reel, flow) {
   check(
     row?.id === flow &&
@@ -46,8 +53,8 @@ export function offerFromDraft(row, reel, flow) {
       [null, reel].includes(trigger.media_id) &&
       !trigger.public_reply &&
       textValue(trigger.keyword, 200) &&
-      !/[,|\r\n]/.test(trigger.keyword),
-    'Use one literal comment keyword for this media without a public reply.',
+      !/[|\r\n]/.test(trigger.keyword),
+    'Use literal comment keywords for this media without a public reply.',
   );
   check(
     g.nodes?.length === 3 && g.edges?.length === 2,
@@ -90,6 +97,15 @@ export function offerFromDraft(row, reel, flow) {
     final.id !== opening.id && !answer.buttons?.length,
     'Connect the opening button directly to a final text message.',
   );
+  const keyword = trigger.keyword.trim();
+  const aliases = normalizeAliases(trigger.aliases === undefined ? [] : trigger.aliases, keyword);
+  const words = [keyword, ...aliases].join(',');
+  if (words.includes(',')) {
+    check(
+      !keyword.includes('*') && keyword.split(',').every(part => normalizeKeyword(part)),
+      'Each keyword in an alias campaign must contain letters or numbers without wildcards.',
+    );
+  }
   const links = answer.text.match(/https?:\/\/[^\s<>"]+/gi) || [];
   check(links.length === 1, 'The final message must contain one HTTPS destination.');
   const url = new URL(links[0]);
@@ -99,7 +115,9 @@ export function offerFromDraft(row, reel, flow) {
   );
   return {
     pin: sha(JSON.stringify(canon(g))),
-    keyword: trigger.keyword.trim(),
+    keyword,
+    aliases,
+    words,
     opening: b.text,
     label: button.title,
     delivery: answer.text,
@@ -341,7 +359,7 @@ async function watch(db, api, c, args, opt) {
         !/^\d+$/.test(actor || '') ||
         !handle ||
         handle === api.owner ||
-        user(m.text?.trim()) !== user(offer.keyword) ||
+        !matchesCampaign(offer.words, m.text) ||
         !Number.isFinite(at) ||
         at < c.start ||
         at >= c.end ||
@@ -351,8 +369,9 @@ async function watch(db, api, c, args, opt) {
         continue;
       if (
         db
-          .prepare('SELECT 1 FROM event WHERE scope=? AND (comment=? OR (reel=? AND flow=? AND actor=?))')
-          .get(c.scope, m.id, c.reel, c.flow, actor)
+          .prepare(`SELECT 1 FROM event WHERE scope=? AND (comment=? OR (reel=? AND flow=? AND actor=?))
+            UNION ALL SELECT 1 FROM ambiguous_comment WHERE scope=? AND comment=? LIMIT 1`)
+          .get(c.scope, m.id, c.reel, c.flow, actor, c.scope, m.id)
       )
         continue;
       const payload = 'mw:' + c.pin.slice(0, 16) + ':' + m.id;
@@ -369,6 +388,16 @@ async function watch(db, api, c, args, opt) {
       };
       const opened = await dispatch(m.id, 'opening', 'button', target, card, () => {
         if (clock() - at >= 7 * day) return false;
+        // Separate CTAs can both occur in one sentence. Never let watcher order choose the offer.
+        const otherCampaigns = db.prepare(
+          "SELECT word FROM campaign WHERE scope=? AND reel=? AND id!=? AND state='active' AND start<=? AND end>?",
+        ).all(c.scope, c.reel, c.id, at, at);
+        if (otherCampaigns.some(other => matchesCampaign(other.word, m.text))) {
+          db.prepare('INSERT OR IGNORE INTO ambiguous_comment VALUES(?,?)').run(c.scope, m.id);
+          return false;
+        }
+        if (db.prepare('SELECT 1 FROM ambiguous_comment WHERE scope=? AND comment=?').get(c.scope, m.id))
+          return false;
         return (
           db
             .prepare(
@@ -461,6 +490,8 @@ export async function runInstagramCampaign(action, args = {}, options = {}) {
       flow,
       pin: x.pin,
       keyword: x.keyword,
+      aliases: x.aliases,
+      match_mode: x.words.includes(',') ? 'whole_words' : 'exact_comment',
       opening: x.opening,
       button: x.label,
       delivery: x.delivery,
@@ -509,15 +540,21 @@ export async function runInstagramCampaign(action, args = {}, options = {}) {
           return;
         }
         check(start >= now, 'Choose now or a future start; past comments are excluded.');
+        // Live rows created by older runners have one plain word in this column.
+        const requested = new Set(binding.words.split(',').map(normalizeKeyword));
+        const others = db.prepare(
+          "SELECT word FROM campaign WHERE scope=? AND reel=? AND state='active'",
+        ).all(scope, reel);
         check(
-          !db
-            .prepare("SELECT 1 FROM campaign WHERE scope=? AND reel=? AND word=? AND state='active'")
-            .get(scope, reel, user(binding.keyword)),
-          'The selected post already has an active offer using this keyword.',
+          !others.some(({ word }) => {
+            if (!binding.words.includes(',') && !word.includes(',')) return word === user(binding.words);
+            return word.split(',').some(term => requested.has(normalizeKeyword(term)));
+          }),
+          'The selected post already has an active offer using this keyword or alias.',
         );
         db.prepare(
           "INSERT INTO campaign(scope,reel,flow,binding,pin,word,start,end,state) VALUES(?,?,?,?,?,?,?,?,'active')",
-        ).run(scope, reel, flow, binding.binding, binding.pin, user(binding.keyword), start, end);
+        ).run(scope, reel, flow, binding.binding, binding.pin, user(binding.words), start, end);
       });
       return status(db, scope, reel, flow);
     }

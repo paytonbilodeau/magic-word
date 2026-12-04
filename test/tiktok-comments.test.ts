@@ -253,3 +253,18 @@ it.each([
     expect(data.sent).toHaveLength(1);
   }
 });
+
+it('matches a selected TikTok video by explicit alias, preserves an omitted alias list and suppresses conflicting offers', async () => {
+  const e = env(), {data} = provider();
+  await save(e,{...enabled,aliases:['Giude','GIUDE','guide']});
+  await save(e,{...enabled,keyword:'GUIDE'});
+  const list = await channelAdmin(new Request('https://worker.invalid/admin/api/channels/tiktok-comments'),e,'tiktok-comments');
+  expect(await list.json()).toMatchObject([{keyword:'guide',aliases:['Giude']}]);
+  data.rows = [{...comment,text:'please send GIUDE'}];
+  await save(e,{...enabled,keyword:'second',aliases:['giude']});
+  await webhook(e,{comment_text:'please send GIUDE'});
+  expect(data.sent).toHaveLength(0);
+  await save(e,{keyword:'second'});
+  await webhook(e,{comment_text:'please send GIUDE'});
+  expect(data.sent).toHaveLength(1);
+});

@@ -30,6 +30,26 @@ For YouTube, set `YOUTUBE_CHANNEL_ID` to your public channel's full UC identifie
 
 If you already use the Composio CLI on your computer, run `npm run connect:host -- --composio` after deploying. The command binds this checkout to the selected active Instagram and YouTube accounts. Set `COMPOSIO_BIN` to the installed executable's absolute path if the desktop client's PATH differs. When several accounts are active, specify `MAGICWORD_INSTAGRAM_CONNECTION` and/or `MAGICWORD_YOUTUBE_CONNECTION` by alias or connection ID. Magic Word verifies the selected Instagram handle against the deployment configuration. The local MCP client prefers the hosted credentials and falls back to its selected Composio account when a host credential is missing. It can read Instagram posts, inbox activity, post comments and YouTube comments through those connections. Google's project quota still applies. Remote clients use the credentials installed on the host. Composio access on the computer does not activate the hosted Instagram webhook.
 
+### Link to the latest regular YouTube video
+
+Set `YOUTUBE_CHANNEL_ID` on the host. Call the read-only MCP tool `youtube_latest_video` or run:
+
+```sh
+npm run --silent agent -- call youtube_latest_video
+```
+
+The result includes the title, publication time, watch URL and source channel page. Magic Word checks the public **Videos → Latest** tab and the signed-out watch page. It excludes Shorts, live streams, upcoming premieres and restricted videos. Each lookup checks up to three entries within ten seconds. If verification fails, the tool reports an error. The mixed upload feed remains available through `youtube_videos`. [YouTube’s channel tabs](https://support.google.com/youtube/thread/139221507?hl=en)
+
+For an evergreen link in a DM, use `https://YOUR-MAGIC-WORD-HOST/youtube/latest`. A visitor goes to the verified video or, when verification is unavailable, to your channel’s Videos tab. Successful checks are cached for up to two minutes. Test this URL on your deployed host before adding it to a campaign.
+
+## Keyword aliases
+
+Instagram comment and DM graphs accept a primary `trigger.keyword` and an optional `trigger.aliases` array. In the editor, use **Keywords** for the primary or existing comma-separated list, and **Keyword aliases** for extra words, phrases or spellings. The same `aliases` field works beside `keyword` in `save_channel_rule` and `save_tiktok_comment_rule` through MCP or the CLI. Each rule accepts up to 20 aliases of 1–80 characters.
+
+For example, a primary keyword `guide` with `["giude", "starter guide"]` matches “send GIUDE!” and “starter-guide.” It also matches “send the guide.” The words “guided” and “gude” do not match. Case and punctuation are normalized. Include any alternate spelling you want to accept. Omit the aliases field to preserve existing choices when editing a rule, or supply `[]` to clear them.
+
+Keep aliases distinct for enabled offers in the same scope. If an alias matches more than one offer on the same eligible video or DM channel, Magic Word suppresses the automatic reply. A post-specific Instagram rule still takes priority over an account-wide rule. Adding aliases to a TikTok comment rule keeps its account, video and high-intent eligibility checks in force.
+
 ## TikTok Business Messaging
 
 Any agent can inspect the connection and prepare a disabled offer through MCP, or use the same tools from a terminal. The tool schema gives the required fields.

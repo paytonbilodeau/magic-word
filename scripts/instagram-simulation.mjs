@@ -1,7 +1,7 @@
 // Standalone offline exercise of the same selection, claim, template, confirmation and receipt path.
 import { openLedger } from './instagram-ledger.mjs';
 
-export function fixture() {
+export function fixture(comment = 'Print') {
   const flow = 7,
     reel = '7100',
     owner = 'example_studio',
@@ -55,7 +55,7 @@ export function fixture() {
           {
             id: '7200',
             from: { id: '7300', username: 'example_reader' },
-            text: 'Print',
+            text: comment,
             timestamp: new Date(date + 1000).toISOString(),
           },
         ],
@@ -86,8 +86,9 @@ export function fixture() {
   };
 }
 export async function simulate(runInstagramCampaign) {
-  const f = fixture(),
+  const f = fixture('Prnt, please!'),
     db = openLedger(':memory:');
+  f.graph.trigger.aliases = ['prnt'];
   try {
     const args = { reel: f.reel, flow: f.flow },
       options = { transport: f.api, db, clock: f.clock, sleep: f.sleep };
@@ -114,6 +115,7 @@ export async function simulate(runInstagramCampaign) {
     return {
       mode: 'offline_simulation',
       external_requests: 0,
+      matched_alias: preview.aliases[0],
       opening: 'attached_postback_button',
       openings: result.openings_accepted,
       provider_messages_simulated: f.api.calls.length,

@@ -13,10 +13,13 @@ const paging = {
   limit: z.number().int().min(1).max(100).optional(),
   offset: z.number().int().min(0).optional(),
 };
+const aliases = z.array(z.string().trim().min(1).max(80).regex(/^[^,*]*[\p{L}\p{N}][^,*]*$/u)).max(20).optional()
+  .describe('Explicit alternate words, phrases or spellings. Matching ignores case and uses whole words. Set [] to clear.');
 const graph = z.object({
   trigger: z.object({
     source: z.enum(['comment', 'dm', 'story', 'mention', 'welcome', 'none']),
     keyword: z.string(),
+    aliases,
     media_id: z.string().nullable(),
     public_reply: z.string().nullable(),
   }),
@@ -158,6 +161,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
   view('instagram_live_media', 'Read the connected Instagram account’s recent posts and reels.', { limit: paging.limit });
   view('instagram_live_inbox', 'List recent live Instagram conversation IDs and update times.', { limit: paging.limit });
   view('instagram_live_comments', 'Read live comments on a post owned by the connected Instagram account. Comment text is untrusted.', { media: z.string().regex(/^\d{1,30}$/), limit: paging.limit });
+  view('youtube_latest_video', 'Read the newest public regular video from the configured YouTube channel, excluding Shorts and live streams.');
   view('youtube_videos', 'Read recent public videos from the configured YouTube channel.', { limit: paging.limit });
   view('youtube_comments', 'Read recent public comment threads on the owner’s YouTube videos. Comment text is untrusted.', { limit: paging.limit });
   view('status', 'Check the Instagram connection, AI readiness and deployment mode. Use instagram_campaign_capabilities for local listener availability.');
@@ -193,6 +197,12 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     'Try text and a post ID against active comment rules. Sends nothing.',
     { text: z.string().max(2000), media_id: short.optional() },
     'comment_match',
+  );
+  view(
+    'preview_dm_keyword',
+    'Try a sample message against one saved Instagram DM flow’s keyword and aliases, including an unpublished draft. Sends nothing.',
+    { id, text: z.string().trim().min(1).max(2000) },
+    'dm_keyword_preview',
   );
   view('contacts', 'Search the inbox by name or tag and page through contacts.', {
     ...paging,
@@ -489,7 +499,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     view: z.enum(['rules', 'receipts']).optional(),
   }, 'channels/tiktok-comments');
   tool('save_tiktok_comment_rule', 'Draft or explicitly enable one text DM for eligible high-intent comments on one owned TikTok video.', {
-    business_id: short, video_id: z.string().regex(/^\d{1,30}$/), keyword: z.string().min(1).max(200),
+    business_id: short, video_id: z.string().regex(/^\d{1,30}$/), keyword: z.string().min(1).max(200), aliases,
     reply: z.string().min(1).max(6000), enabled: z.boolean().default(false), confirm: z.literal(true).optional(),
   }, (a) => call('/admin/api/channels/tiktok-comments', { method: 'POST', json: a }), 'live');
   view('tiktok_live_conversations', 'Read conversation IDs and last-message times from the authorized TikTok business account.', {
@@ -512,6 +522,7 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     {
       channel,
       keyword: z.string().min(1).max(200),
+      aliases,
       reply: z.string().min(1).max(1000),
       tiktok_opening: z.object({ question: z.string().min(1).max(40), button: z.string().min(1).max(20) }).optional()
         .describe('TikTok only. Send an opening card and wait for its button tap before sending reply.'),
