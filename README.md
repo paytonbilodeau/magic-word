@@ -24,6 +24,8 @@ npm run instagram -- simulate
 npm run --silent agent -- list
 ```
 
+For a labeled website button, put the destination on the button and keep the message text short. The visual editor and MCP support direct HTTPS destinations. A creator can reuse an offer across videos or prepare a separate one for a specific Reel.
+
 For an always-on Instagram campaign, connect Meta's signed webhook to your host. If you already have an authorized Instagram connection through Composio, an agent can run a listener on your computer using MCP or the CLI. The listener checks the selected reel and gives priority to people who have just received a button. [Set up the two-message sequence](docs/MCP.md#instagram-comment-button-and-link).
 
 ## Give one offer several keywords

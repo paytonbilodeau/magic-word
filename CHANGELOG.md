@@ -1,5 +1,14 @@
 # Magic Word releases
 
+## 0.7.0
+
+- Instagram offer messages can deliver a labeled website button with the owner’s direct HTTPS destination. Existing text and tracked links are still supported.
+- The owner-operated Instagram connection can deliver website buttons for incoming DM keywords during an approved watch. Signed webhook deployments can handle native Instagram flows without a foreground process.
+
+## 0.6.1
+
+- The owner can verify a recent YouTube upload locally when the host cannot check public playback. The latest-video link directs viewers only to a verified watch page.
+
 ## 0.6.0
 
 - Creators can group abbreviations, phrases and selected misspellings with an offer keyword. The agent setup tests aliases in a fictional inbox.
