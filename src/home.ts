@@ -195,7 +195,7 @@ export async function homePage(env: Env, who: Role, range: Range, now: number, t
         // Only link buttons go through our redirect; a link typed into the message text can't be counted.
         reachNow.hadLink ? barRow("Opened a link button", reachNow.linked, reachNow.linked / reachNow.hadLink, `of ${num(reachNow.hadLink)} who got one`) : "",
         barRow("Replied", reachNow.replied, share(reachNow.replied)),
-        reachNow.hadLink ? "" : `<p class="foot-note">Link opens aren't shown: no link buttons went out. A link typed into a message can't be counted, a link button can.</p>`,
+        reachNow.hadLink ? "" : `<p class="foot-note">Link opens aren't shown: no tracked link buttons went out.</p>`,
       ].join("")
     : `<p class="none">No automation DMs went out in this range.${who === "admin" ? ` <a href="/admin/automations">Set up an automation</a> and its numbers land here.` : ""}</p>`;
 

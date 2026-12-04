@@ -1,3 +1,4 @@
+import { isDirectWebsiteUrl } from "./instagram-website-button.mjs";
 // Automations on the Instagram API: comment / DM / story keywords, story mentions, a welcome message
 // for new conversations, ice breakers and the main menu. Each automation is a node graph (src/graph.ts) walked here:
 // Send Message nodes send (buttons and quick replies each branch to their own next node when tapped), Smart Delays
@@ -160,8 +161,9 @@ export function buildMessage(
   for (const x of b.buttons) {
     if (x.url !== undefined) {
       const url = fillLink([x.url], link)[0];
-      urls[x.id] = url;
-      buttons.push({ type: "web_url", url: `${ORIGIN}/f/${sendId}/${x.id}`, title: x.title });
+      if (x.direct && !isDirectWebsiteUrl(x.url)) throw Error("Invalid direct website destination.");
+      if (!x.direct) urls[x.id] = url;
+      buttons.push({ type: "web_url", url: x.direct ? x.url : `${ORIGIN}/f/${sendId}/${x.id}`, title: x.title });
       labels.push(`${x.title} (${url})`);
     } else {
       buttons.push({ type: "postback", title: x.title, payload: `b:${sendId}:${x.id}` });
@@ -270,7 +272,8 @@ export async function sendFlowMessage(
     try {
       res = await send(built.message, "attachment" in built.message ? "[template]" : built.text);
     } catch (e) {
-      if (!("comment_id" in recipient) || !rejectedMessageType(e) || (!b.buttons.length && !qrs.length)) throw e;
+      // A direct website button cannot be converted to a quick reply without changing the action.
+      if (!("comment_id" in recipient) || b.buttons.some(x => x.direct) || !rejectedMessageType(e) || (!b.buttons.length && !qrs.length)) throw e;
       const fallback = await commentReplyFallback(b, offered, sendId, env.SKOOL_LINK, send);
       res = fallback.receipt;
       text = fallback.text;

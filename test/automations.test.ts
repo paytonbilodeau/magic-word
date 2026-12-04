@@ -642,3 +642,36 @@ describe("the published view: key metrics and the people behind them", () => {
     expect(b.published!.nodes.length).toBe(live.nodes.length);
   });
 });
+
+describe("direct Instagram website buttons", () => {
+  it("publishes the direct destination, waits for the intended tap, and sends the clean website card once", async () => {
+    const env = await connected();
+    const id = await newAutomation(env, "comment");
+    const g = JSON.parse((await getT(env, id))!.draft!) as Graph;
+    const bubble = g.nodes.find(n => n.id === "m2")!.data.bubbles[0];
+    bubble.text = "Your catalog is ready.";
+    const url = "https://example.org/catalog?edition=2";
+    bubble.buttons = [{ id: "catalog", title: "View catalog", url, direct: true }];
+    const pub = await api(env, `/admin/flows/${id}/publish`, { graph: g });
+    expect(pub.status).toBe(200);
+    await post(env, comment("LINK"));
+    expect(sends()).toHaveLength(1);
+    expect(JSON.stringify(sent()[0])).not.toContain(url);
+    await post(env, tap("Send it", "b:1:send"));
+    await post(env, tap("Send it", "b:1:send"));
+    expect(sends()).toHaveLength(2);
+    expect(sent()[1]).toEqual({ attachment: { type: "template", payload: {
+      template_type: "button", text: bubble.text, buttons: [{ type: "web_url", title: "View catalog", url }],
+    } } });
+    expect(await env.DB.prepare("SELECT mid, url, urls FROM flow_sends WHERE id=2").first()).toEqual({ mid: "out-2", url: null, urls: null });
+  });
+
+  it("refuses to publish unsafe direct website destinations", async () => {
+    const env = await connected();
+    const id = await newAutomation(env, "comment");
+    const g = JSON.parse((await getT(env, id))!.draft!) as Graph;
+    g.nodes.find(n => n.id === "m2")!.data.bubbles[0].buttons = [{ id: "site", title: "View site", url: "http://example.org/catalog", direct: true }];
+    expect((await api(env, `/admin/flows/${id}/publish`, { graph: g })).status).toBe(400);
+    expect(sends()).toHaveLength(0);
+  });
+});

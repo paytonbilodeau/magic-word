@@ -1,3 +1,4 @@
+import { isDirectWebsiteUrl, isWebsiteButtonText } from "./instagram-website-button.mjs";
 // Automations as a node graph: a When... node (the trigger), Send Message, Smart Delay,
 // Condition, Actions and Randomizer nodes, joined by edges from output ports. A Send Message node's ports are its
 // Next Step plus one per next-step button and quick reply, so taps branch; Condition has yes/no, Randomizer one per
@@ -16,6 +17,7 @@ export interface Button {
   id: string;
   title: string;
   url?: string; // a link button; without one it's a next-step button with its own port
+  direct?: true; // send the configured HTTPS destination without click tracking
 }
 export interface Bubble {
   text: string;
@@ -97,6 +99,10 @@ function cleanData(kind: Kind, d: any): any {
               .map((x: any, j) => {
                 const btn: Button = { id: pid(x?.id, `b${i}${j}`), title: str(x?.title, 20) };
                 if (typeof x?.url === "string") btn.url = str(x.url, 2000).trim();
+                if (x?.direct === true) {
+                  btn.direct = true;
+                  if (!isDirectWebsiteUrl(x.url)) btn.url = "";
+                }
                 return btn;
               }),
           })),
@@ -202,9 +208,12 @@ export function validate(g: Graph): string[] {
     if (!d.bubbles.length || d.bubbles.every((b) => !b.text.trim())) out.push(`${name}: add some text.`);
     d.bubbles.forEach((b, i) => {
       if (b.buttons.length && b.text.length > 640) out.push(`${name}: text ${i + 1} is over 640 characters (Instagram's limit with buttons).`);
+      if (b.buttons.some(x => x.direct) && !isWebsiteButtonText(b.text))
+        out.push(`${name}: keep the website address in the direct button and use a short message without a visible URL.`);
       for (const x of b.buttons) {
         if (!x.title.trim()) out.push(`${name}: every button needs a title.`);
-        if (x.url !== undefined && !x.url) out.push(`${name}: the link button "${x.title}" needs a URL.`);
+        if (x.direct && !isDirectWebsiteUrl(x.url)) out.push(`${name}: the direct website button "${x.title}" needs an HTTPS URL without credentials.`);
+        else if (x.url !== undefined && !x.url) out.push(`${name}: the link button "${x.title}" needs a URL.`);
       }
     });
     if (d.quick_replies.some((q) => !q.title.trim())) out.push(`${name}: every quick reply needs a title.`);
