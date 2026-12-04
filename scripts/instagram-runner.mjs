@@ -2,7 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomic, expire, openLedger, status } from './instagram-ledger.mjs';
-import { isDirectWebsiteUrl, isWebsiteButtonText, websiteButtonMessage } from '../src/instagram-website-button.mjs';
+import { isDirectWebsiteUrl, isWebsiteButtonText, resolveDirectWebsiteUrl, websiteButtonMessage } from '../src/instagram-website-button.mjs';
 import { matchesKeywords, normalizeAliases, normalizeKeyword } from '../src/keywords.mjs';
 import {
   check,
@@ -133,6 +133,7 @@ export function offerFromDraft(row, reel, flow) {
     delivery: answer.text,
     delivery_node: final.id,
     destination: website?.url ?? links[0],
+    direct_website: website?.direct === true,
     website_button: website ? { id: website.id, title: website.title, url: website.url } : null,
   };
 }
@@ -324,7 +325,13 @@ async function watch(db, api, c, args, opt) {
       if (!reply || !reply.id || reply.at > clock() || clock() - reply.at >= day) continue;
       const seen = clock();
       const website = offer.website_button;
-      const message = website ? websiteButtonMessage(offer.delivery, website.title, website.url) : { text: offer.delivery };
+      let message = { text: offer.delivery };
+      if (website) {
+        const url = offer.direct_website
+          ? await resolveDirectWebsiteUrl(website.url, api.origin, () => api.host('/admin/api/youtube_latest_video'))
+          : website.url;
+        message = websiteButtonMessage(offer.delivery, website.title, url);
+      }
       await dispatch(e.comment, 'delivery', website ? 'web_url' : 'text', { id: e.recipient }, message, () => {
         if (clock() - reply.at >= day) return false;
         return (

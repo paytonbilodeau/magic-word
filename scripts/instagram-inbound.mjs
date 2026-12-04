@@ -10,7 +10,7 @@ import {
   UnsupportedFormat,
 } from './instagram-transport.mjs';
 import { normalizeAliases, normalizeKeyword, matchesKeywords } from '../src/keywords.mjs';
-import { websiteButtonMessage, isDirectWebsiteUrl } from '../src/instagram-website-button.mjs';
+import { websiteButtonMessage, isDirectWebsiteUrl, resolveDirectWebsiteUrl } from '../src/instagram-website-button.mjs';
 
 const day = 86_400_000;
 const literal = (v, n) => typeof v === 'string' && v.trim().length > 0 && v.length <= n && !v.includes('{{');
@@ -104,18 +104,7 @@ class Stop extends Error {}
 async function websiteMessage(api, offer) {
   const buttons = [];
   for (const b of offer.buttons) {
-    let url = b.url;
-    if (url === new URL('/youtube/latest', api.origin).href) {
-      const video = await api.host('/admin/api/youtube_latest_video');
-      check(
-        typeof video?.id === 'string' &&
-          /^[A-Za-z0-9_-]{11}$/.test(video.id) &&
-          video.url === 'https://www.youtube.com/watch?v=' + video.id &&
-          /^UC[A-Za-z0-9_-]{22}$/.test(video.channel_id),
-        'The configured latest YouTube video could not be verified.',
-      );
-      url = video.url;
-    }
+    const url = await resolveDirectWebsiteUrl(b.url, api.origin, () => api.host('/admin/api/youtube_latest_video'));
     buttons.push(websiteButtonMessage(offer.text, b.title, url).attachment.payload.buttons[0]);
   }
   return {

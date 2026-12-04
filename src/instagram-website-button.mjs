@@ -25,3 +25,14 @@ export function websiteButtonMessage(text, title, url) {
     } },
   };
 }
+
+// The owner's latest-video route is a selector. Give Instagram its verified watch URL at delivery time.
+export async function resolveDirectWebsiteUrl(url, origin, latest) {
+  if (url !== new URL('/youtube/latest', origin).href) return url;
+  const video = await latest();
+  if (typeof video?.id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(video.id) ||
+      video.url !== 'https://www.youtube.com/watch?v=' + video.id || !/^UC[A-Za-z0-9_-]{22}$/.test(video.channel_id)) {
+    throw Error('The configured latest YouTube video could not be verified.');
+  }
+  return video.url;
+}

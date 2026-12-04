@@ -448,3 +448,31 @@ it('rejects final website buttons with an unsafe destination, multiple choices, 
     expect(f.api.calls).toHaveLength(0);
   }
 });
+
+it.each(['ready', 'bad receipt', 'legacy'])('resolves an owner latest-video button after its confirmed tap (%s)', async outcome => {
+  const f = setup();
+  const bubble = finalWebsite(f);
+  bubble.buttons[0].url = new URL('/youtube/latest', f.api.origin).href;
+  if (outcome === 'legacy') delete bubble.buttons[0].direct;
+  const expected = 'https://www.youtube.com/watch?v=abcdefghijk';
+  let lookups = 0;
+  f.api.host = async route => {
+    expect(route).toBe('/admin/api/youtube_latest_video');
+    lookups++;
+    return { id:'abcdefghijk', url:outcome === 'ready' ? expected : 'https://example.org/old', channel_id:'UC'+'1'.repeat(22) };
+  };
+  await f.start();
+  await f.call('watch', {confirm:true, seconds:3});
+  expect(lookups).toBe(0);
+  const watch = () => f.call('watch', {confirm:true, seconds:4});
+  if (outcome !== 'bad receipt') {
+    await watch();
+    await watch();
+    expect(f.api.calls).toHaveLength(2);
+    expect(f.api.calls[1].message.attachment.payload.buttons).toEqual([{type:'web_url',title:'View catalog',url: outcome === 'legacy' ? bubble.buttons[0].url : expected}]);
+  } else {
+    await expect(watch()).rejects.toThrow(/could not be verified/);
+    expect(f.api.calls).toHaveLength(1);
+  }
+  expect(lookups).toBe(outcome === 'legacy' ? 0 : 1);
+});

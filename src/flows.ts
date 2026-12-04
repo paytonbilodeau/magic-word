@@ -1,4 +1,4 @@
-import { isDirectWebsiteUrl } from "./instagram-website-button.mjs";
+import { isDirectWebsiteUrl, resolveDirectWebsiteUrl } from "./instagram-website-button.mjs";
 // Automations on the Instagram API: comment / DM / story keywords, story mentions, a welcome message
 // for new conversations, ice breakers and the main menu. Each automation is a node graph (src/graph.ts) walked here:
 // Send Message nodes send (buttons and quick replies each branch to their own next node when tapped), Smart Delays
@@ -7,6 +7,7 @@ import { isDirectWebsiteUrl } from "./instagram-website-button.mjs";
 // them. Whatever a flow sends lands in the thread, so the AI setter sees it and only drafts once the lead says
 // something the flow didn't answer.
 
+import { youtubeLatest } from "./youtube-latest";
 import { markOutgoing } from "./autonomy";
 import { chooseKeywordRule } from "./keyword-rules";
 import { matches, type Trigger } from "./comments";
@@ -50,7 +51,7 @@ export interface FlowSend {
 }
 
 type Recipient = { id: string } | { comment_id: string };
-type FlowEnv = Pick<Env, "DB" | "SKOOL_LINK">;
+type FlowEnv = Pick<Env, "DB" | "SKOOL_LINK" | "YOUTUBE_CHANNEL_ID">;
 
 // What parseWebhook flattens away: the raw text (story replies get a prefix there), quick-reply payloads, and
 // whether it was a story reply (and to which story) or a story mention. Keyed by mid.
@@ -258,17 +259,27 @@ export async function sendFlowMessage(
     .bind(triggerId, nodeId, part, leadId, now)
     .first<{ id: number }>();
   const sendId = row!.id;
-  const built = buildMessage(b, qrs, sendId, env.SKOOL_LINK);
+  let built: ReturnType<typeof buildMessage>;
   const offered = "comment_id" in recipient ? openingChoices(b, qrs, sendId) : [];
   const fail = (e: unknown) => env.DB.prepare(`UPDATE flow_sends SET status = 'failed', error = ?2 WHERE id = ?1`).bind(sendId, String(e)).run();
   let res: { recipient_id?: string; message_id: string };
-  let text = built.text;
+  let text: string;
   let choices: FallbackChoices | null = null;
   const send = async (message: object, echo: string) => {
     await markOutgoing(env.DB, leadId, [echo], now);
     return post(token, recipient, message);
   };
   try {
+    let latest: Promise<unknown> | undefined;
+    const currentVideo = () => latest ??= youtubeLatest(env).then(async response => {
+      if (!response.ok) return null;
+      const video = await response.json<{ channel_id?: string }>();
+      return video.channel_id === env.YOUTUBE_CHANNEL_ID ? video : null;
+    });
+    const buttons = await Promise.all(b.buttons.map(async button => button.direct && button.url !== undefined
+      ? { ...button, url: await resolveDirectWebsiteUrl(button.url, ORIGIN, currentVideo) } : button));
+    built = buildMessage({ ...b, buttons }, qrs, sendId, env.SKOOL_LINK);
+    text = built.text;
     try {
       res = await send(built.message, "attachment" in built.message ? "[template]" : built.text);
     } catch (e) {

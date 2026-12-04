@@ -5,3 +5,4 @@ export function websiteButtonMessage(text: string, title: string, url: string): 
     template_type: 'button'; text: string; buttons: { type: 'web_url'; title: string; url: string }[];
   } };
 };
+export function resolveDirectWebsiteUrl(url: string, origin: string, latest: () => Promise<unknown>): Promise<string>;
