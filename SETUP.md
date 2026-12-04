@@ -12,6 +12,8 @@ For an Instagram keyword and a first private reply, check Business Suite first. 
 
 Business Suite runs and manages this rule directly. It needs no Meta developer enrollment, API key or Cloudflare Worker. Native deliveries bypass the Magic Word webhook and do not appear in its metrics. Keep only one overlapping rule active.
 
+For an attached reply button that sends a second DM, follow the [Instagram button setup](docs/MCP.md#instagram-comment-button-and-link). The local connector can use a hosted console while the owner’s own Meta developer app is pending.
+
 ## Host Magic Word on Cloudflare
 
 **If you're a person:** you don't need this page. Run `npm run setup` and follow it. The README has the short version.

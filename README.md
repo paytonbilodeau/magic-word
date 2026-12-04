@@ -12,6 +12,20 @@ Give your coding assistant this prompt:
 
 Claude Code, Codex and other assistants with terminal access can follow the [agent setup instructions](AGENTS.md). The installer connects the tools and runs a sample comment through the automation. You can try everything in the example before choosing a host or signing in to Instagram.
 
+## Send a link after a button tap
+
+A reader comments GUIDE on a selected reel. They get a private message with an attached **Send me the guide** button. When they tap, Magic Word sends the link in the same chat. On Instagram Web the reader can type the button label. Give each offer its own keyword, button and destination.
+
+An agent can run the whole sequence with a fictional account first:
+
+```sh
+npm ci
+npm run instagram -- simulate
+npm run --silent agent -- list
+```
+
+For an always-on Instagram campaign, connect Meta's signed webhook to your host. If you already have an authorized Instagram connection through Composio, an agent can run a listener on your computer using MCP or the CLI. The listener checks the selected reel and gives priority to people who have just received a button. [Set up the two-message sequence](docs/MCP.md#instagram-comment-button-and-link).
+
 ## One keyword and one private reply
 
 Some linked Instagram professional accounts have **Comment to message** in Meta Business Suite. It can send a private message containing your link when someone comments a keyword. If your account has this option, a browser-capable assistant can prepare the rule without a developer app, API keys or hosting. You manage the rule and its inbox in Business Suite. Its deliveries do not appear in Magic Word’s metrics. [Set up the Business Suite rule](SETUP.md#instagram-keyword-replies-in-meta-business-suite).
@@ -55,6 +69,7 @@ The [MCP guide](docs/MCP.md) covers desktop clients, remote HTTPS, owner authent
 | Surface | Features |
 |---|---|
 | Instagram | Comment-to-DM with an optional public reply, DM keywords, first message, story replies and mentions, flow editor, quick replies, delays, conditions, split tests, tags, inbox and metrics |
+| TikTok | Keyword DMs and tappable Q&A replies on an eligible account with Business Messaging access. [Connection and comment eligibility](docs/CHANNELS.md#tiktok-business-messaging) |
 | Additional channels | Facebook Page comment-to-DM on selected posts. Telegram, Messenger and WhatsApp inbound text, keyword rules, manual replies and delivery records through MCP |
 | YouTube | Read recent uploads without a key. Read public comment threads with a YouTube API key or a local Composio connection. |
 | Agent tools | Draft and publish flows, simulate matching comments, inspect contacts, save fields, handle inbox replies, manage settings and review receipts |

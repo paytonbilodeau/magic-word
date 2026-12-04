@@ -7,7 +7,7 @@ export const isMetadata = (path) =>
   path === '/.well-known/oauth-protected-resource/mcp' || path === '/.well-known/oauth-protected-resource';
 
 const hash = (s) => createHash('sha256').update(s).digest();
-export function endpoint(env, call, keySet = createRemoteJWKSet) {
+export function endpoint(env, call, keySet = createRemoteJWKSet, localCampaigns) {
   const publicUrl = new URL(env.MAGICWORD_MCP_PUBLIC_URL || 'http://127.0.0.1:8792/mcp');
   if (
     publicUrl.pathname !== '/mcp' ||
@@ -101,7 +101,13 @@ export function endpoint(env, call, keySet = createRemoteJWKSet) {
     } catch {
       return reply(400);
     }
-    const server = createServer(call, readonly || env.MAGICWORD_READ_ONLY === '1');
+    const selected = localCampaigns && {
+      ...localCampaigns,
+      run(action, args, {signal}) {
+        return localCampaigns.run(action, args, {signal: signal ? AbortSignal.any([req.signal, signal]) : req.signal});
+      },
+    };
+    const server = createServer(call, readonly || env.MAGICWORD_READ_ONLY === '1', selected);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

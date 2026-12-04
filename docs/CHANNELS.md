@@ -32,6 +32,16 @@ If you already use the Composio CLI on your computer, run `npm run connect:host 
 
 ## TikTok Business Messaging
 
+Any agent can inspect the connection and prepare a disabled offer through MCP, or use the same tools from a terminal. The tool schema gives the required fields.
+
+```sh
+npm run --silent agent -- call channel_connections
+npm run --silent agent -- describe save_channel_rule
+npm run --silent agent -- call channel_rules
+```
+
+If you only need native replies, open **Profile → Menu → Business suite → Message center** in the TikTok app. Eligible accounts can add **Suggested questions** with a tappable choice or **Keyword reply** for an incoming DM. TikTok reviews the copy before use. Those native settings live in TikTok. For Magic Word receipts and programmable offers, use the Business Messaging connection below. [TikTok mobile instructions](https://ads.tiktok.com/resources/help/article/how-to-set-up-auto-messages-for-business-accounts?lang=en)
+
 An approved TikTok API for Business app can receive an ordinary text DM, match a keyword and send one text reply to that conversation. Use `channel_inbox` with `channel: tiktok` to read incoming texts and provider receipts. Use `tiktok_live_conversations` for conversation IDs and last-message times directly from the authorized business account. This adapter handles inbound DMs only. EU, Swiss and UK notifications omit the conversation and text, so the adapter cannot match those notifications. [TikTok webhook schema](https://business-api.tiktok.com/portal/docs/subscribe-to-business-messaging-webhook-events-via-webhooks-api/v1.3)
 
 1. Complete TikTok's Business Messaging data security and privacy reviews. Have the owner authorize an eligible Advanced Access or Verified Business Account. Check its permissions and account eligibility before enabling a rule. [Get started](https://business-api.tiktok.com/portal/docs/business-messaging-api-get-started/v1.3)
