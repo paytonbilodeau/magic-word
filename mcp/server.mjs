@@ -194,6 +194,12 @@ export function createServer(call = connection(), readOnly = false, localCampaig
     { text: z.string().max(2000), media_id: short.optional() },
     'comment_match',
   );
+  view(
+    'preview_dm_keyword',
+    'Try a sample message against one saved Instagram DM flow’s keyword and aliases, including an unpublished draft. Sends nothing.',
+    { id, text: z.string().trim().min(1).max(2000) },
+    'dm_keyword_preview',
+  );
   view('contacts', 'Search the inbox by name or tag and page through contacts.', {
     ...paging,
     search: short.optional(),

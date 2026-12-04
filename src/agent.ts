@@ -7,6 +7,7 @@ import { getLead } from './db';
 import { z } from 'zod';
 import { editorGraph, graphStats, validate } from './graph';
 import { findTrigger, type Trigger } from './comments';
+import { matchesKeywords } from './keywords.mjs';
 import { keyMetrics, TEMPLATES } from './admin_flows';
 import { getConfig } from './settings';
 import { friendHandles, getSetting } from './db';
@@ -197,10 +198,23 @@ export async function agentRead(env: Env, req: Request, view: string): Promise<R
           page,
         ),
       );
-    case 'flow': {
+    case 'flow':
+    case 'dm_keyword_preview': {
       const t = await env.DB.prepare('SELECT * FROM triggers WHERE id=?1').bind(id).first<Trigger>();
       if (!t) return new Response('Unknown automation', { status: 404 });
       const graph = await editorGraph(env.DB, t);
+      if (view === 'dm_keyword_preview') {
+        const text = q.get('text');
+        if (t.deleted_at || graph.trigger.source !== 'dm')
+          return new Response('Select a current incoming DM keyword flow.', { status: 400 });
+        if (!text?.trim() || text.length > 2000)
+          return new Response('Provide 1 to 2000 characters of sample DM text.', { status: 400 });
+        return ok({
+          id,
+          matched: matchesKeywords(graph.trigger.keyword, text, graph.trigger.aliases),
+          delivered: false,
+        });
+      }
       return ok({
         id,
         name: t.name,

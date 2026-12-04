@@ -4,7 +4,7 @@ For a comment followed by an attached button and a separate link, run `npm run i
 
 When the goal is an Instagram keyword and a first private reply, use an authorized browser to check the [Business Suite setup](SETUP.md#instagram-keyword-replies-in-meta-business-suite). Select the combined Page and Instagram profile, check for **Comment to message**, and follow the unique-keyword test there. Saving an edit can turn a rule on. Reload the Automations list after every save, correct an unexpected switch immediately, and confirm it by reloading again. Keep an existing hosted setup available if the user also wants MCP control or Magic Word delivery records.
 
-For evergreen offers, ask for the owner’s destinations or read them from their own setup. Add user-selected abbreviations and typos to the same rule as the main word. Run `npm run example` before linking an account. Distinguish incoming DM keywords from public comment triggers when giving the creator their call to action. See [keyword aliases](README.md#give-one-offer-several-keywords).
+For evergreen offers, ask for the owner’s destinations or read them from their own setup. Add user-selected abbreviations and typos to the same rule as the main word. Run `npm run example` before linking an account. Use `preview_dm_keyword` with a saved Instagram DM draft ID and a sample message to check a match without sending. Distinguish incoming DM keywords from public comment triggers when giving the creator their call to action. See [keyword aliases](README.md#give-one-offer-several-keywords).
 
 When the user gives you this repository URL and asks to install Magic Word for their AI, carry the installation through the first verified example.
 

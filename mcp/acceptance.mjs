@@ -95,6 +95,16 @@ test('real stdio client operates the default offline store and reopens its data'
   await ok(c, 'publish_flow', { id, confirm: true });
   assert.equal((await ok(c, 'match_comment', { text: 'magictest please' })).matched.id, id);
   assert.equal((await ok(c, 'match_comment', { text: 'unmatched example' })).matched, null);
+  await fails(c, 'preview_dm_keyword', { id, text: 'guide' });
+  const dm = await ok(c, 'create_flow', { template: 'dm' });
+  const { graph: dmGraph } = await ok(c, 'get_flow', { id: dm.id });
+  dmGraph.trigger.keyword = 'WORKBOOK';
+  dmGraph.trigger.aliases = ['study guide'];
+  await ok(c, 'save_draft', { id: dm.id, graph: dmGraph });
+  for (const [text, matched] of [['STUDY guide!', true], ['workbookcase', false]]) {
+    assert.deepEqual(await ok(c, 'preview_dm_keyword', { id: dm.id, text }), { id: dm.id, matched, delivered: false });
+  }
+  assert.equal((await ok(c, 'get_flow', { id: dm.id })).enabled, false);
   await ok(c, 'flow_audience', { id, set: 'clicked' });
   await ok(c, 'tag_flow_audience', { id, set: 'all', tag: 'demo' });
   await ok(c, 'test_flow', { id });
