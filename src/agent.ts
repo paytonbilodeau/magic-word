@@ -1,7 +1,7 @@
 // Owner-only structured reads shared by local and remote MCP clients. Keep credentials out of every response.
 import { socialRead } from './social-reads';
 import { IG_HANDLE } from './brand';
-import { youtubeLatest } from './youtube-latest';
+import { youtubeLatest, youtubeVerification } from './youtube-latest';
 import { youtubeRead } from './youtube';
 import { manualReply, windowLeft } from './dashboard';
 import { getLead } from './db';
@@ -17,6 +17,7 @@ import { graph, recentMedia, recentStories } from './meta';
 import type { Env } from './setter';
 
 export async function agentRead(env: Env, req: Request, view: string): Promise<Response> {
+  if (view === 'youtube_verification') return youtubeVerification(env, req);
   if (req.method === 'POST' && view === 'resolve_privacy') {
     const schema = z.object({
       code: z.uuid(),

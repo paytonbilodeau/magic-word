@@ -161,7 +161,7 @@ it('falls back to the configured channel when YouTube redirects a signed-out rea
   vi.stubGlobal('fetch', provider);
   expect((await api()).status).toBe(502);
   expect((await redirect()).headers.get('Location')).toBe(source(env.YOUTUBE_CHANNEL_ID!));
-  expect(provider).toHaveBeenCalledTimes(1);
+  expect(provider).toHaveBeenCalledTimes(2);
 });
 
 it.each(['live', 'upcoming', 'private', 'unlisted', 'members'])(
@@ -218,3 +218,134 @@ it('requires a configured channel and only permits reads on the public redirect'
   expect((await redirect('POST')).status).toBe(405);
   expect(provider).not.toHaveBeenCalled();
 });
+
+type Entry = { id: string; format: string; date: string };
+const upload = (id = latest, format = 'watch', date = published): Entry => ({ id, format, date });
+function xml(rows: Entry[]): Response {
+  const channel = env.YOUTUBE_CHANNEL_ID!;
+  return new Response(
+    '<feed><yt:channelId>' +
+      channel.slice(2) +
+      '</yt:channelId>' +
+      rows
+        .map(
+          (row) =>
+            '<entry><yt:channelId>' +
+            channel +
+            '</yt:channelId><yt:videoId>' +
+            row.id +
+            '</yt:videoId><title>Example ' +
+            row.id +
+            '</title><published>' +
+            row.date +
+            '</published><link rel="alternate" href="https://www.youtube.com/' +
+            (row.format === 'watch' ? 'watch?v=' : row.format + '/') +
+            row.id +
+            '"/></entry>',
+        )
+        .join('') +
+      '</feed>',
+  );
+}
+function edge(rows: Entry[], state = { listing: false, player: 'blocked' }) {
+  return vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string, init: RequestInit) => {
+      const url = new URL(input);
+      expect(url.host).toBe('www.youtube.com');
+      expect(new Headers(init.headers).has('Authorization')).toBe(false);
+      if (url.pathname === '/feeds/videos.xml') return xml(rows);
+      if (url.pathname.endsWith('/videos'))
+        return state.listing ? html('ytInitialData', page()) : new Response('Unavailable', { status: 403 });
+      if (url.pathname === '/watch') {
+        if (state.player === 'ok')
+          return html('ytInitialPlayerResponse', player(url.searchParams.get('v') || latest));
+        if (state.player === 'members')
+          return html('ytInitialPlayerResponse', {
+            playabilityStatus: { status: 'UNPLAYABLE', reason: 'Members-only content.' },
+          });
+        return html('ytInitialPlayerResponse', {
+          playabilityStatus: { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm you’re not a bot.' },
+        });
+      }
+      throw Error('Unexpected upstream');
+    }),
+  );
+}
+const verify = (body?: object, auth = true) =>
+  worker.fetch(
+    new Request('https://console.example/admin/api/youtube_verification', {
+      method: body ? 'POST' : 'GET',
+      headers: auth
+        ? { Authorization: 'Basic ' + btoa('owner:test'), 'Content-Type': 'application/json' }
+        : {},
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+    env,
+    ctx,
+  );
+async function attestation() {
+  const context = await (await verify()).json<Record<string, unknown>>();
+  return { ...context, id: latest, published };
+}
+
+it('uses the official feed format and public watch player when the channel page is unavailable', async () => {
+  edge([upload('bcdefghijkl', 'shorts', '2021-01-01T00:00:00Z'), upload()], { listing: false, player: 'ok' });
+  expect(await (await api()).json()).toMatchObject({
+    id: latest,
+    verification: 'public_feed_and_player',
+    edge_stage: 'channel HTTP 403',
+  });
+});
+
+it('lets a trusted operator refresh once and follows the verified ID across new Shorts and edge challenges', async () => {
+  const rows = [upload()];
+  edge(rows);
+  const submission = await attestation();
+  expect((await verify(submission, false)).status).toBe(401);
+  expect((await verify(submission)).status).toBe(200);
+  rows.unshift(upload('bcdefghijkl', 'shorts', '2022-01-01T00:00:00Z'));
+  expect(await (await api()).json()).toMatchObject({
+    id: latest,
+    verification: 'owner_verified_feed',
+    edge_stage: 'signed-out player challenge',
+  });
+  expect((await redirect()).headers.get('Location')).toBe('https://www.youtube.com/watch?v=' + latest);
+});
+
+it.each(['new regular', 'unknown format', 'removed', 'expired', 'members'])(
+  'retires the owner receipt with %s evidence',
+  async (mode) => {
+    const rows = [upload()];
+    const state = { listing: false, player: 'blocked' };
+    edge(rows, state);
+    expect((await verify(await attestation())).status).toBe(200);
+    if (mode === 'new regular') rows.unshift(upload(older, 'watch', '2022-01-01T00:00:00Z'));
+    if (mode === 'unknown format') rows.unshift(upload(older, 'future-format', '2022-01-01T00:00:00Z'));
+    if (mode === 'removed') rows.splice(0, 1, upload(older));
+    if (mode === 'members') state.player = 'members';
+    if (mode === 'expired') {
+      vi.useFakeTimers();
+      vi.setSystemTime(Date.now() + 8 * 86400000);
+    }
+    expect((await api()).status).toBe(502);
+    expect((await redirect()).headers.get('Location')).toBe(source(env.YOUTUBE_CHANNEL_ID!));
+  },
+);
+
+it.each(['another owner', 'other video', 'stale', 'future', 'wrong date', 'feed race'])(
+  'rejects %s at refresh',
+  async (mode) => {
+    const rows = [upload()];
+    edge(rows);
+    const data = await attestation();
+    if (mode === 'another owner') Object.assign(data, { channel_id: 'UC' + 'A'.repeat(22) });
+    if (mode === 'other video') data.id = older;
+    if (mode === 'wrong date') data.published = '2019-01-01T00:00:00Z';
+    if (mode === 'stale') Object.assign(data, { checked_at: Date.now() - 121_000 });
+    if (mode === 'future') Object.assign(data, { checked_at: Date.now() + 121_000 });
+    if (mode === 'feed race') rows.unshift(upload(older, 'watch', '2022-01-01T00:00:00Z'));
+    expect((await verify(data)).status).toBe(409);
+    expect((await api()).status).toBe(502);
+  },
+);

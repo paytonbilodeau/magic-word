@@ -40,6 +40,14 @@ npm run --silent agent -- call youtube_latest_video
 
 The result includes the title, publication time, watch URL and source channel page. Magic Word checks the public **Videos → Latest** tab and the signed-out watch page. It excludes Shorts, live streams, upcoming premieres and restricted videos. Each lookup checks up to three entries within ten seconds. If verification fails, the tool reports an error. The mixed upload feed remains available through `youtube_videos`. [YouTube’s channel tabs](https://support.google.com/youtube/thread/139221507?hl=en)
 
+Hosts that cannot verify the channel page also check the official upload feed’s format and signed-out playback. If YouTube challenges the host, run this from a computer where the public video plays. The local MCP tool and CLI use the selected host’s existing owner credential.
+
+```sh
+npm run --silent agent -- call youtube_refresh_latest '{"confirm":true}'
+```
+
+The tool verifies the newest regular video from your computer and saves its ID on your host. The host checks the owner, publication time and current feed before accepting it. The receipt lasts seven days. New Shorts can arrive during that time. A new possible regular upload, removal from the feed, or an explicit playback restriction retires the link to that video. Refresh after publishing a regular video, or before the receipt expires. An old video that has left YouTube’s recent upload feed requires direct host verification.
+
 For an evergreen link in a DM, use `https://YOUR-MAGIC-WORD-HOST/youtube/latest`. A visitor goes to the verified video or, when verification is unavailable, to your channel’s Videos tab. Successful checks are cached for up to two minutes. Test this URL on your deployed host before adding it to a campaign.
 
 ## Keyword aliases

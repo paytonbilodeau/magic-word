@@ -1,168 +1,204 @@
+import { getSetting } from './db';
 import type { Env } from './setter';
+import { channelFeed } from './youtube';
+import {
+  newest,
+  verifyWatch,
+  validChannel,
+  validVideo,
+  videosPage,
+  watchPage,
+  YouTubeVerificationError,
+  type Video,
+} from './youtube-verify';
 
-const validChannel = /^UC[A-Za-z0-9_-]{22}$/;
-const validVideo = /^[A-Za-z0-9_-]{11}$/;
-const videosPage = (channel: string) => 'https://www.youtube.com/channel/' + channel + '/videos';
-const watchPage = (id: string) => 'https://www.youtube.com/watch?v=' + id;
+type Host = Pick<Env, 'YOUTUBE_CHANNEL_ID' | 'DB'>;
+type Upload = Awaited<ReturnType<typeof channelFeed>>[number];
+type Receipt = { channel: string; id: string; published: string; checked: number; ahead: string[] };
+const receiptKey = 'youtube_latest_verified';
+const receiptTtl = 7 * 24 * 60 * 60 * 1000;
+const missing = () =>
+  Response.json({ error: 'Set YOUTUBE_CHANNEL_ID to the owner’s public channel ID.' }, { status: 409 });
 
-type Lockup = {
-  contentType?: string;
-  contentId?: string;
-  metadata?: { lockupMetadataViewModel?: { title?: { content?: string } } };
-  rendererContext?: {
-    commandContext?: {
-      onTap?: {
-        innertubeCommand?: {
-          watchEndpoint?: { videoId?: string };
-          commandMetadata?: { webCommandMetadata?: { url?: string } };
-        };
-      };
-    };
-  };
-};
-type Item = {
-  richItemRenderer?: { content?: { lockupViewModel?: Lockup } };
-};
-type Grid = {
-  header?: { chipBarViewModel?: { chips?: { chipViewModel?: { selected?: boolean; text?: string } }[] } };
-  contents?: Item[];
-};
-type Tab = {
-  selected?: boolean;
-  endpoint?: { commandMetadata?: { webCommandMetadata?: { url?: string } } };
-  content?: { richGridRenderer?: Grid };
-};
-type ChannelPage = {
-  metadata?: { channelMetadataRenderer?: { externalId?: string } };
-  contents?: { twoColumnBrowseResultsRenderer?: { tabs?: { tabRenderer?: Tab }[] } };
-};
-type Player = {
-  playabilityStatus?: { status?: string; reason?: string; liveStreamability?: unknown };
-  videoDetails?: { videoId?: string; channelId?: string; isPrivate?: boolean; isLiveContent?: boolean };
-  microformat?: {
-    playerMicroformatRenderer?: {
-      isUnlisted?: boolean;
-      publishDate?: string;
-      liveBroadcastDetails?: unknown;
-    };
-  };
-};
-type Video = {
-  channel_id: string;
-  id: string;
-  title: string;
-  url: string;
-  source_url: string;
-  published: string;
-};
-
-const cannotVerify = () =>
-  Error('YouTube did not identify the newest public regular video on the configured channel.');
-
-async function publicPage<T>(
-  url: string,
-  variable: 'ytInitialData' | 'ytInitialPlayerResponse',
-  signal: AbortSignal,
-): Promise<T> {
-  const res = await fetch(url + (url.includes('?') ? '&' : '?') + 'hl=en', {
-    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; MagicWord/1.0)', 'Accept-Language': 'en-US,en;q=0.9' },
-    redirect: 'manual',
-    signal,
-  });
-  if (!res.ok) throw cannotVerify();
-  const html = await res.text();
-  const match = new RegExp('\\bvar\\s+' + variable + '\\s*=\\s*').exec(html);
-  if (!match) throw cannotVerify();
-  const start = match.index + match[0].length;
-  const end = html.indexOf('</script>', start);
-  if (end < 0) throw cannotVerify();
-  return JSON.parse(html.slice(start, end).trim().replace(/;$/, '')) as T;
-}
-
-async function newest(channel: string): Promise<Video> {
-  const signal = AbortSignal.timeout(10_000);
-  const source = videosPage(channel);
-  const data = await publicPage<ChannelPage>(source, 'ytInitialData', signal);
-  const tab = data.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(
-    (entry) => entry.tabRenderer?.selected === true,
-  )?.tabRenderer;
-  const grid = tab?.content?.richGridRenderer;
-  const isLatest = grid?.header?.chipBarViewModel?.chips?.some(
-    (entry) => entry.chipViewModel?.selected && entry.chipViewModel.text === 'Latest',
-  );
+// YouTube's Atom feed supplies alternate links to /shorts/ID and /watch?v=ID.
+// Treat unknown formats as possible regular uploads until an owner can recheck.
+async function uploads(channel: string): Promise<Upload[]> {
+  const all = await channelFeed(channel);
   if (
-    data.metadata?.channelMetadataRenderer?.externalId !== channel ||
-    !tab?.endpoint?.commandMetadata?.webCommandMetadata?.url?.endsWith('/videos') ||
-    !Array.isArray(grid?.contents) ||
-    (!isLatest && grid.contents.length !== 1)
+    !all.length ||
+    all.some(
+      (row) =>
+        !validVideo.test(row.id) || row.channel !== channel || !Number.isFinite(Date.parse(row.published)),
+    )
   )
-    throw cannotVerify();
+    throw Error('The owner upload feed is unavailable.');
+  return all
+    .filter((row) => row.format !== 'short')
+    .sort((a, b) => Date.parse(b.published) - Date.parse(a.published));
+}
+const frontier = (rows: Upload[]) => rows.map((row) => row.id + ':' + Date.parse(row.published)).join(',');
+const changed = () =>
+  Response.json(
+    {
+      error: 'The upload feed changed or does not corroborate this video. Run the local verification again.',
+    },
+    { status: 409 },
+  );
 
-  // Skip only entries the player positively identifies as ineligible. A new layout or
-  // an access challenge cannot justify substituting an older upload.
-  for (const row of grid.contents.slice(0, 3)) {
-    const card = row.richItemRenderer?.content?.lockupViewModel;
-    const id = card?.contentId ?? '';
-    const title = card?.metadata?.lockupMetadataViewModel?.title?.content;
-    const target = card?.rendererContext?.commandContext?.onTap?.innertubeCommand;
-    if (
-      card?.contentType !== 'LOCKUP_CONTENT_TYPE_VIDEO' ||
-      !validVideo.test(id) ||
-      !title ||
-      target?.watchEndpoint?.videoId !== id ||
-      target.commandMetadata?.webCommandMetadata?.url !== '/watch?v=' + id
-    )
-      throw cannotVerify();
-    const url = watchPage(id);
-    const player = await publicPage<Player>(url, 'ytInitialPlayerResponse', signal);
-    const details = player.videoDetails;
-    const metadata = player.microformat?.playerMicroformatRenderer;
-    if (details && (details.videoId !== id || details.channelId !== channel)) throw cannotVerify();
-    const status = player.playabilityStatus;
-    if (
-      details?.isLiveContent ||
-      metadata?.liveBroadcastDetails ||
-      status?.liveStreamability ||
-      details?.isPrivate ||
-      metadata?.isUnlisted
-    )
-      continue;
-    // Anonymously restricted videos often omit videoDetails entirely.
-    if (status?.status !== 'OK' && /private video|members.only|channel.s members/i.test(status?.reason ?? ''))
-      continue;
-    if (
-      status?.status !== 'OK' ||
-      details?.isLiveContent !== false ||
-      details.isPrivate !== false ||
-      metadata?.isUnlisted !== false ||
-      !metadata.publishDate ||
-      !Number.isFinite(Date.parse(metadata.publishDate)) ||
-      Date.parse(metadata.publishDate) > Date.now()
-    )
-      throw cannotVerify();
-    return { channel_id: channel, id, title, url, source_url: source, published: metadata.publishDate };
-  }
-  throw cannotVerify();
+export async function youtubeVerification(env: Host, req: Request): Promise<Response> {
+  const channel = env.YOUTUBE_CHANNEL_ID || '';
+  if (!validChannel.test(channel)) return missing();
+  if (req.method !== 'GET' && req.method !== 'POST')
+    return new Response('GET or POST required', { status: 405 });
+  const rows = await uploads(channel).catch(() => null);
+  if (!rows)
+    return Response.json({ error: 'YouTube’s public channel feed is unavailable.' }, { status: 502 });
+  if (req.method === 'GET')
+    return Response.json(
+      { channel_id: channel, frontier: frontier(rows), checked_at: Date.now() },
+      { headers: { 'Cache-Control': 'no-store' } },
+    );
+  const data = await req
+    .json<
+      Partial<{ channel_id: string; id: string; published: string; checked_at: number; frontier: string }>
+    >()
+    .catch(() => null);
+  const stamp = data?.checked_at;
+  if (
+    data?.channel_id !== channel ||
+    !data.id ||
+    !validVideo.test(data.id) ||
+    typeof stamp !== 'number' ||
+    !Number.isSafeInteger(stamp) ||
+    stamp > Date.now() ||
+    stamp < Date.now() - 120_000
+  )
+    return changed();
+  const index = rows.findIndex(
+    (row) =>
+      row.id === data.id &&
+      row.format === 'watch' &&
+      Date.parse(row.published) <= Date.now() &&
+      Date.parse(row.published) === Date.parse(data.published || ''),
+  );
+  if (index < 0 || data.frontier !== frontier(rows)) return changed();
+  const receipt: Receipt = {
+    channel,
+    id: data.id,
+    published: rows[index].published,
+    checked: stamp,
+    ahead: rows.slice(0, index).map((row) => row.id),
+  };
+  // Multiple operators can refresh at once. A slower result cannot replace a newer verification.
+  const write = await env.DB.prepare(
+    `INSERT INTO settings(key,value) VALUES(?1,?2)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value
+    WHERE json_extract(settings.value,'$.checked') <= json_extract(excluded.value,'$.checked')`,
+  )
+    .bind(receiptKey, JSON.stringify(receipt))
+    .run();
+  if (!write.meta.changes) return changed();
+  cached = undefined;
+  return Response.json({
+    id: receipt.id,
+    url: watchPage(receipt.id),
+    checked_at: receipt.checked,
+    expires_at: receipt.checked + receiptTtl,
+  });
 }
 
-// Each isolate reuses only a public lookup result, never a request, credential or in-flight response.
-let cached: { channel: string; expires: number; video: Video | null } | undefined;
+async function fromReceipt(
+  env: Host,
+  channel: string,
+  failure: unknown,
+  feed?: Upload[],
+): Promise<{ video: Video; expires: number } | null> {
+  if (!(failure instanceof YouTubeVerificationError) || !failure.canUseReceipt) return null;
+  const saved = await getSetting(env.DB, receiptKey);
+  if (!saved) return null;
+  const receipt: Receipt = JSON.parse(saved);
+  const expires = receipt.checked + receiptTtl;
+  if (
+    receipt.channel !== channel ||
+    !validVideo.test(receipt.id) ||
+    !Number.isSafeInteger(receipt.checked) ||
+    receipt.checked > Date.now() ||
+    expires <= Date.now() ||
+    !Array.isArray(receipt.ahead) ||
+    (failure.candidate && failure.candidate !== receipt.id)
+  )
+    return null;
+  const rows = feed ?? (await uploads(channel));
+  const index = rows.findIndex(
+    (row) => row.id === receipt.id && row.format === 'watch' && row.published === receipt.published,
+  );
+  if (index < 0 || rows.slice(0, index).some((row) => !receipt.ahead.includes(row.id))) return null;
+  const row = rows[index];
+  return {
+    video: {
+      channel_id: channel,
+      id: row.id,
+      title: row.title,
+      published: row.published,
+      source_url: videosPage(channel),
+      url: watchPage(row.id),
+    },
+    expires,
+  };
+}
 
-export async function youtubeLatest(
-  env: Pick<Env, 'YOUTUBE_CHANNEL_ID'>,
-  redirect = false,
-): Promise<Response> {
-  const channel = env.YOUTUBE_CHANNEL_ID || '';
-  if (!validChannel.test(channel))
-    return Response.json(
-      { error: 'Set YOUTUBE_CHANNEL_ID to the owner’s public channel ID.' },
-      { status: 409 },
-    );
-  if (cached?.channel !== channel || cached.expires <= Date.now()) {
-    const video = await newest(channel).catch(() => null);
-    cached = { channel, video, expires: Date.now() + (video ? 120_000 : 15_000) };
+type Cached = { channel: string; video: Video | null; expires: number; stage?: string; via?: string };
+let cached: Cached | undefined;
+async function resolve(env: Host, channel: string): Promise<Cached> {
+  try {
+    return { channel, video: await newest(channel), expires: Date.now() + 120_000 };
+  } catch (error) {
+    let failure = error;
+    let rows: Upload[] | undefined;
+    if (error instanceof YouTubeVerificationError && error.canUseReceipt && !error.candidate) {
+      // A different channel-page layout can still leave the official Atom and watch endpoints available.
+      rows = await uploads(channel).catch(() => []);
+      const signal = AbortSignal.timeout(6000);
+      try {
+        for (const row of rows.slice(0, 3)) {
+          if (row.format !== 'watch') throw new YouTubeVerificationError('unknown Atom upload format');
+          const video = await verifyWatch(channel, row.id, row.title, signal);
+          if (video) {
+            if (Date.parse(video.published) !== Date.parse(row.published))
+              throw new YouTubeVerificationError('Atom publication date');
+            return {
+              channel,
+              video,
+              expires: Date.now() + 120_000,
+              via: 'public_feed_and_player',
+              stage: error.stage,
+            };
+          }
+        }
+        if (rows.length) failure = new YouTubeVerificationError('eligible feed video');
+      } catch (watchError) {
+        failure = watchError;
+      }
+    }
+    const stage = failure instanceof YouTubeVerificationError ? failure.stage : 'YouTube response format';
+    const saved = await fromReceipt(env, channel, failure, rows).catch(() => null);
+    return saved
+      ? {
+          channel,
+          video: saved.video,
+          expires: Math.min(saved.expires, Date.now() + 120_000),
+          stage,
+          via: 'owner_verified_feed',
+        }
+      : { channel, video: null, expires: Date.now() + 15_000, stage };
   }
-  if (redirect) {
+}
+
+export async function youtubeLatest(env: Host, redirect = false): Promise<Response> {
+  const channel = env.YOUTUBE_CHANNEL_ID || '';
+  if (!validChannel.test(channel)) return missing();
+  if (cached?.channel !== channel || cached.expires <= Date.now()) cached = await resolve(env, channel);
+  if (redirect)
     return new Response(null, {
       status: 302,
       headers: {
@@ -170,8 +206,16 @@ export async function youtubeLatest(
         'Cache-Control': 'public, max-age=' + Math.max(0, Math.floor((cached.expires - Date.now()) / 1000)),
       },
     });
-  }
   if (!cached.video)
-    return Response.json({ error: cannotVerify().message, source_url: videosPage(channel) }, { status: 502 });
-  return Response.json(cached.video);
+    return Response.json(
+      {
+        error: 'YouTube did not identify the newest public regular video on the configured channel.',
+        source_url: videosPage(channel),
+        stage: cached.stage,
+      },
+      { status: 502 },
+    );
+  return Response.json(
+    cached.via ? { ...cached.video, verification: cached.via, edge_stage: cached.stage } : cached.video,
+  );
 }
