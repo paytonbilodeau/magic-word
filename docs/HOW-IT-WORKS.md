@@ -33,7 +33,7 @@ The same thing, without the comment. The message arrives in your Inbox right awa
 
 ## The 24-hour rule
 
-Instagram's most important rule for any DM tool: **an automated message can only be sent within 24 hours of that person's last message, comment or button tap.** After that the door closes until they write again. Magic Word never sends outside it, and each conversation in the Inbox shows how long is left.
+A qualifying Instagram comment allows one private reply. When the recipient messages you or taps a reply button, a 24-hour conversation window opens for follow-up messages. The Inbox shows how much time remains. [Meta's private reply rules](https://developers.facebook.com/documentation/instagram-platform/private-replies)
 
 You, by hand, can always reply from the Instagram app. The rule is only for automation.
 

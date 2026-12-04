@@ -1,14 +1,16 @@
 // Additional adapters support inbound private text, keyword replies and human replies.
 // These channel rules are independent from the Instagram graph editor.
 import { z } from 'zod';
+import { sendTikTok, tikTokConversations, tikTokEvents, verifyTikTok } from './tiktok';
 import { pageCommentRules, processPageComments } from './page_comments';
 import { matches } from './comments';
 import { verifySignature } from './meta';
 import type { Env } from './setter';
 
-const channelType = z.enum(['telegram', 'messenger', 'whatsapp']);
+const manualChannels = z.enum(['telegram', 'messenger', 'whatsapp']);
+const channelType = z.enum([...manualChannels.options, 'tiktok']);
 type Channel = z.infer<typeof channelType>;
-type Event = { id: string; contact: string; text: string; at: number };
+type Event = { id: string; contact: string; text: string; at: number; buttonId?: string };
 type Delivered = { state: 'accepted' | 'rejected' | 'unknown'; provider_id: string | null };
 const minDay = 24 * 60 * 60 * 1000;
 const update = z.object({
@@ -57,6 +59,7 @@ const metaEnvelope = z.object({
 });
 
 function events(channel: Channel, data: unknown, env: Env): Event[] {
+  if (channel === 'tiktok') return tikTokEvents(data, env);
   if (channel === 'telegram') {
     const parsed = update.safeParse(data);
     if (!parsed.success) return [];
@@ -97,6 +100,7 @@ function events(channel: Channel, data: unknown, env: Env): Event[] {
   return result;
 }
 function configured(c: Channel, e: Env) {
+  if (c === 'tiktok') return !!(e.TIKTOK_APP_ID && e.TIKTOK_APP_SECRET && e.TIKTOK_BUSINESS_ID && (e.TIKTOK_ACCESS_TOKEN || e.TIKTOK_REFRESH_TOKEN));
   if (c === 'telegram') return !!(e.TG_BOT_TOKEN && e.TG_WEBHOOK_SECRET);
   return !!(
     e.CHANNEL_META_SECRET &&
@@ -111,6 +115,7 @@ async function deliver(
   env: Env,
   toComment = false,
 ): Promise<Delivered> {
+  if (channel === 'tiktok') return sendTikTok(env, contact, text);
   const base = 'https://graph.facebook.com/v26.0/';
   const url =
     channel === 'telegram'
@@ -149,19 +154,23 @@ async function deliver(
     return { state: 'unknown', provider_id: null };
   }
 }
+async function completeDelivery(env: Env, channel: Channel, eventId: string, receipt: Delivered) {
+  await env.DB.prepare('UPDATE channel_events SET state=?3,provider_id=?4 WHERE channel=?1 AND event_id=?2')
+    .bind(channel, eventId, receipt.state, receipt.provider_id).run();
+}
 export async function channelWebhook(req: Request, env: Env, channel: Channel, now = Date.now()) {
   if (!configured(channel, env)) return new Response('Channel is disconnected', { status: 503 });
   const q = new URL(req.url).searchParams;
-  if (req.method === 'GET' && channel !== 'telegram') {
+  if (req.method === 'GET' && (channel === 'messenger' || channel === 'whatsapp')) {
     const ok = q.get('hub.mode') === 'subscribe' && q.get('hub.verify_token') === env.CHANNEL_VERIFY_TOKEN;
     return new Response(ok ? q.get('hub.challenge') : 'Forbidden', { status: ok ? 200 : 403 });
   }
   if (req.method !== 'POST') return new Response('POST required', { status: 405 });
   const raw = await req.text();
-  const authentic =
-    channel === 'telegram'
-      ? req.headers.get('X-Telegram-Bot-Api-Secret-Token') === env.TG_WEBHOOK_SECRET
-      : await verifySignature(env.CHANNEL_META_SECRET!, raw, req.headers.get('x-hub-signature-256'));
+  let authentic;
+  if (channel === 'telegram') authentic = req.headers.get('X-Telegram-Bot-Api-Secret-Token') === env.TG_WEBHOOK_SECRET;
+  else if (channel === 'tiktok') authentic = await verifyTikTok(env.TIKTOK_APP_SECRET!, raw, req.headers.get('TikTok-Signature'), now);
+  else authentic = await verifySignature(env.CHANNEL_META_SECRET!, raw, req.headers.get('x-hub-signature-256'));
   if (!authentic) return new Response('Invalid signature', { status: 401 });
   let input: unknown;
   try {
@@ -173,32 +182,34 @@ export async function channelWebhook(req: Request, env: Env, channel: Channel, n
     await processPageComments(input, env, now, (id, text) => deliver('messenger', id, text, env, true));
   for (const m of events(channel, input, env)) {
     if (!Number.isSafeInteger(m.at) || m.at > now + 60_000 || !m.text) continue;
+    const windowMs = channel === 'tiktok' ? 2 * minDay : minDay;
+    const fresh = now - m.at < windowMs;
+    if (m.buttonId && channel === 'tiktok') {
+      if (!fresh) continue;
+      // A single database claim binds this tap to an enabled offer and conversation, even across concurrent redeliveries.
+      const tap = await env.DB.prepare(`
+        INSERT OR IGNORE INTO channel_events(channel,event_id,contact,text,at,rule_id,reply,state,tiktok_tap)
+        SELECT 'tiktok',?1,?2,?3,?4,rule_id,tiktok_answer,'sending',tiktok_button_id FROM channel_events
+        WHERE channel='tiktok' AND contact=?2 AND tiktok_button_id=?5 AND state IN ('accepted','unknown','sending')
+          AND rule_id IN (SELECT id FROM channel_rules WHERE channel='tiktok' AND enabled=1)
+        RETURNING reply`).bind(m.id, m.contact, m.text, m.at, m.buttonId).first<{ reply: string }>();
+      if (tap) await completeDelivery(env, channel, m.id, await sendTikTok(env, m.contact, tap.reply));
+      continue;
+    }
     const rules = await env.DB.prepare(
-      'SELECT id,keyword,reply FROM channel_rules WHERE channel=?1 AND enabled=1 ORDER BY id',
-    )
-      .bind(channel)
-      .all<{ id: number; keyword: string; reply: string }>();
+      'SELECT id,keyword,reply,tiktok_question,tiktok_button FROM channel_rules WHERE channel=?1 AND enabled=1 ORDER BY id',
+    ).bind(channel).all<{ id: number; keyword: string; reply: string; tiktok_question?: string; tiktok_button?: string }>();
     const rule = rules.results.find((r) => matches(r.keyword, m.text));
-    const active = Boolean(rule && now - m.at < minDay);
+    const active = Boolean(rule && fresh);
+    const card = active && channel === 'tiktok' && rule?.tiktok_question && rule.tiktok_button
+      ? { id: crypto.randomUUID(), question: rule.tiktok_question, title: rule.tiktok_button } : undefined;
     const claim = await env.DB.prepare(
-      'INSERT OR IGNORE INTO channel_events(channel,event_id,contact,text,at,rule_id,reply,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)',
-    )
-      .bind(
-        channel,
-        m.id,
-        m.contact,
-        m.text,
-        m.at,
-        rule?.id ?? null,
-        active ? rule!.reply : null,
-        active ? 'sending' : 'received',
-      )
-      .run();
+      'INSERT OR IGNORE INTO channel_events(channel,event_id,contact,text,at,rule_id,reply,state,tiktok_button_id,tiktok_answer) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)',
+    ).bind(channel, m.id, m.contact, m.text, m.at, rule?.id ?? null,
+      active ? (card?.question ?? rule!.reply) : null, active ? 'sending' : 'received', card?.id ?? null, card ? rule!.reply : null).run();
     if (!claim.meta.changes || !active) continue;
-    const receipt = await deliver(channel, m.contact, rule!.reply, env);
-    await env.DB.prepare('UPDATE channel_events SET state=?3,provider_id=?4 WHERE channel=?1 AND event_id=?2')
-      .bind(channel, m.id, receipt.state, receipt.provider_id)
-      .run();
+    const receipt = card ? await sendTikTok(env, m.contact, rule!.reply, card) : await deliver(channel, m.contact, rule!.reply, env);
+    await completeDelivery(env, channel, m.id, receipt);
   }
   return Response.json({ received: true });
 }
@@ -207,9 +218,11 @@ const ruleInput = z.object({
   keyword: z.string().trim().min(1).max(200),
   reply: z.string().trim().min(1).max(1000),
   enabled: z.boolean(),
+  confirm: z.boolean().optional(),
+  tiktok_opening: z.object({ question: z.string().trim().min(1).max(40), button: z.string().trim().min(1).max(20) }).optional(),
 });
 const replyInput = z.object({
-  channel: channelType,
+  channel: manualChannels,
   contact: z.string().regex(/^\d+$/),
   text: z.string().trim().min(1).max(1000),
   request_id: z.uuid(),
@@ -218,6 +231,7 @@ export async function channelAdmin(req: Request, env: Env, op: string, now = Dat
   if (op === 'page-comments') return pageCommentRules(req, env);
   const q = new URL(req.url).searchParams;
   if (req.method === 'GET') {
+    if (op === 'tiktok-conversations') return tikTokConversations(env, q);
     if (op === 'connections')
       return Response.json(Object.fromEntries(channelType.options.map((k) => [k, configured(k, env)])));
     if (op === 'rules')
@@ -238,11 +252,14 @@ export async function channelAdmin(req: Request, env: Env, op: string, now = Dat
       const p = ruleInput.safeParse(body);
       if (!p.success) return new Response('Invalid rule', { status: 400 });
       const a = p.data;
+      if (a.tiktok_opening && a.channel !== 'tiktok') return new Response('TikTok only', { status: 400 });
+      if (a.channel === 'tiktok' && a.enabled && !a.confirm)
+        return new Response('Confirm before activating a TikTok reply', { status: 400 });
       return Response.json(
         await env.DB.prepare(
-          'INSERT INTO channel_rules(channel,keyword,reply,enabled) VALUES(?1,?2,?3,?4) ON CONFLICT(channel,keyword) DO UPDATE SET reply=excluded.reply,enabled=excluded.enabled RETURNING id,enabled',
+          'INSERT INTO channel_rules(channel,keyword,reply,enabled,tiktok_question,tiktok_button) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(channel,keyword) DO UPDATE SET reply=excluded.reply,enabled=excluded.enabled,tiktok_question=excluded.tiktok_question,tiktok_button=excluded.tiktok_button RETURNING id,enabled',
         )
-          .bind(a.channel, a.keyword, a.reply, Number(a.enabled))
+          .bind(a.channel, a.keyword, a.reply, Number(a.enabled), a.tiktok_opening?.question ?? null, a.tiktok_opening?.button ?? null)
           .first(),
       );
     }

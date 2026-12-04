@@ -94,10 +94,12 @@ async function addStep(env: Env, trigger: number, position: number, s: { kind?: 
 
 let calls: { url: string; method: string; body: any }[] = [];
 let refuseTemplatesToComments = false;
+let quickReplyStatus = 200;
 let nextMid = 0;
 beforeEach(() => {
   calls = [];
   refuseTemplatesToComments = false;
+  quickReplyStatus = 200;
   nextMid = 0;
   vi.stubGlobal(
     "fetch",
@@ -108,6 +110,8 @@ beforeEach(() => {
         if (refuseTemplatesToComments && body.recipient.comment_id && body.message.attachment) {
           return Response.json({ error: { message: "Unsupported message type", code: 100 } }, { status: 400 });
         }
+        if (quickReplyStatus !== 200 && body.recipient.comment_id && body.message.quick_replies)
+          return Response.json({ error: { message: "Unsupported message type", code: 100 } }, { status: quickReplyStatus });
         return Response.json({ recipient_id: LEAD, message_id: `out-${++nextMid}` });
       }
       if (url.includes("fields=name,username")) return Response.json({ username: "lead.handle", name: "Sam Lee" });
@@ -409,6 +413,176 @@ describe("multi-step flows", () => {
       ["lead", "[tapped] Send it"],
       ["bot", `here: ${LINK}`],
     ]);
+  });
+
+  it.each([false,true])("accepts the exact typed title of a confirmed comment opening (template refused: %s)", async refused => {
+    const env = await connected();
+    refuseTemplatesToComments = refused;
+    const id = await addAuto(env, { source: "comment", keyword: "guide", dm: "Want the guide?", next_title: "Send me the guide" });
+    await addStep(env, id, 0, { text: "Guide: {{SKOOL_LINK}}" });
+    await post(env, comment("guide"));
+    const before = sends().length;
+    at = Math.max(at, Date.now()) + 1;
+    await post(env, dm("other-lead", { text: "Send me the guide" }, "other"));
+    await post(env, dm("partial", { text: "send the guide" }));
+    await post(env, dm("punctuation", { text: "Send me the guide!" }));
+    expect(sends()).toHaveLength(before);
+    const asked = dm("typed-title", { text: "  Ｓｅｎｄ  ME  the guide  " });
+    await post(env, asked);
+    await post(env, asked);
+    await post(env, tap("Send me the guide", "b:1:nx"));
+    await post(env, dm("repeated", { text: "send me the guide" }));
+    expect(sent().slice(before)).toEqual([{text: "Guide: " + LINK}]);
+  });
+
+  it("matches the typed label of an accepted native quick-reply opening, then ignores the real tap", async () => {
+    const env = await connected();
+    await addAuto(env, {source:"dm", keyword:"resource", name:"guide resource", dm:"https://example.org/guide"});
+    await addAuto(env, {source:"comment", keyword:"guide", dm:"Tap or type Get guide", quick_replies:"Get guide > guide resource"});
+    await post(env, comment("guide"));
+    const [button] = sent()[0].quick_replies;
+    at = Math.max(at, Date.now()) + 1;
+    await post(env, dm("typed", {text:"get guide"}));
+    await post(env, dm("clicked", {text:button.title,quick_reply:{payload:button.payload}}));
+    expect(sent().slice(1)).toEqual([{text:"https://example.org/guide"}]);
+  });
+
+  it("ignores ambiguous choices, including a potential repeat after one matching opening was tapped", async () => {
+    const env = await connected();
+    for (const key of ["first", "second"]) {
+      const id = await addAuto(env, {source:"comment", keyword:key, dm:"Want it?", next_title:"Send it"});
+      await addStep(env, id, 0, {text:key+" resource"});
+      await post(env, comment(key, key));
+    }
+    at = Math.max(at, Date.now()) + 1;
+    await post(env, dm("ambiguous", {text:"Send it"}));
+    await post(env, tap("Send it", "b:1:nx"));
+    await post(env, dm("maybe-duplicate", {text:"Send it"}));
+    expect(sent().slice(2)).toEqual([{text:"first resource"}]);
+  });
+
+  it("prefers explicit DM keywords and resolves the typed title before a catch-all rule", async () => {
+    const env = await connected();
+    const id = await addAuto(env, {source:"comment", keyword:"guide", dm:"Choose", next_title:"Send guide"});
+    await addStep(env, id, 0, {text:"comment resource"});
+    await post(env, comment("guide"));
+    await addAuto(env, {source:"dm", keyword:"*", dm:"generic"});
+    const explicit = await addAuto(env, {source:"dm", keyword:"guide", dm:"explicit"});
+    at = Math.max(at, Date.now()) + 1;
+    await post(env, dm("priority", {text:"Send guide"}));
+    await env.DB.prepare("UPDATE triggers SET enabled=0 WHERE id=?").bind(explicit).run();
+    await post(env, dm("matching", {text:"Send guide"}));
+    expect(sent().slice(1)).toEqual([{text:"explicit"}, {text:"comment resource"}]);
+  });
+
+  it("excludes older, edited, and ordinary DM openings from typed-title matching", async () => {
+    const env = await connected();
+    const id = await addAuto(env, {source:"comment", keyword:"guide", dm:"Choose", next_title:"Send guide"});
+    await addStep(env, id, 0, {text:"old resource"});
+    await post(env, comment("guide"));
+    const dmId = await addAuto(env, {source:"dm", keyword:"hello", dm:"Choose", next_title:"DM button"});
+    await addStep(env, dmId, 0, {text:"DM resource"});
+    await post(env, dm("hello", {text:"hello"}));
+    at = Math.max(at, Date.now()) + 1;
+    await post(env, dm("ordinary", {text:"DM button"}));
+    await env.DB.prepare("UPDATE flow_sends SET created_at=? WHERE id=1").bind(Date.now()-db.WINDOW_MS-1).run();
+    await post(env, dm("old", {text:"Send guide"}));
+    await env.DB.prepare("UPDATE flow_sends SET created_at=? WHERE id=1").bind(Date.now()-1000).run();
+    await env.DB.prepare("UPDATE triggers SET published_at=? WHERE id=?").bind(Date.now(),id).run();
+    await post(env, dm("edited", {text:"Send guide"}));
+    expect(sends()).toHaveLength(2);
+  });
+
+  it("uses the same postback payload as a native quick reply after an explicit template refusal", async () => {
+    const env = await connected();
+    refuseTemplatesToComments = true;
+    const id = await addAuto(env, { source: "comment", keyword: "guide", dm: "Want the guide?", next_title: "Send it" });
+    await addStep(env, id, 0, { text: "Your guide: {{SKOOL_LINK}}" });
+    await post(env, comment("guide"));
+    const quick = sent()[1];
+    expect(quick).toEqual({ text: "Want the guide?", quick_replies: [{ title: "Send it", payload: "b:1:nx", content_type: "text" }] });
+    expect(sends()[1].body.recipient).toEqual({ comment_id: "c1" });
+    const answer = dm("quick-tap", { text: "Send it", quick_reply: { payload: quick.quick_replies[0].payload } });
+    await post(env, answer);
+    await post(env, answer);
+    await post(env, dm("later-tap", { text: "Send it", quick_reply: { payload: "b:1:nx" } }));
+    expect(sent().slice(2)).toEqual([{ text: "Your guide: " + LINK }]);
+  });
+
+  it("binds a typed code to one fallback send and lead, preserving concurrent offers and ignoring replays", async () => {
+    const env = await connected();
+    refuseTemplatesToComments = true;
+    quickReplyStatus = 400;
+    for (const [key, url] of [["guide", "https://example.org/guide"], ["community", "https://example.org/community"]]) {
+      const id = await addAuto(env, { source: "comment", keyword: key, dm: "Want this?", next_title: "Send it" });
+      await addStep(env, id, 0, { text: url });
+      await post(env, comment(key, "comment-" + key));
+    }
+    expect(sent().filter(m => m.text?.includes("Reply SEND"))).toEqual([
+      { text: "Want this?\n\nReply SEND 1 for “Send it”." }, { text: "Want this?\n\nReply SEND 2 for “Send it”." },
+    ]);
+    const before = sends().length;
+    await post(env, dm("wrong-lead", { text: "SEND 1" }, "not-the-owner"));
+    await post(env, dm("wrong-choice", { text: "SEND 1A" }));
+    expect(sends()).toHaveLength(before);
+    const reply = dm("asked", { text: "send 2" });
+    await post(env, reply);
+    await post(env, reply);
+    await post(env, dm("repeat", { text: "SEND 2" }));
+    await post(env, dm("other-offer", { text: "SEND 1" }));
+    expect(sent().slice(before)).toEqual([{ text: "https://example.org/community" }, { text: "https://example.org/guide" }]);
+  });
+
+  it("withholds a mixed template's link until its offered choice is selected and consumes the opening once", async () => {
+    const env = await connected();
+    refuseTemplatesToComments = true;
+    quickReplyStatus = 400;
+    const id = await addAuto(env, { source: "comment", keyword: "menu", dm: "Choose", button_title: "Website", button_url: "https://example.org", next_title: "Next" });
+    await addStep(env, id, 0, { text: "Next step" });
+    await post(env, comment("menu"));
+    expect(sent()[2]).toEqual({ text: "Choose\n\nReply SEND 1A for “Website”.\nReply SEND 1B for “Next”." });
+    await post(env, dm("one", { text: "SEND 1A" }));
+    await post(env, dm("two", { text: "SEND 1B" }));
+    expect(sent().slice(3)).toEqual([{ text: "https://example.org" }]);
+  });
+
+  it("offers typed choices immediately for an opening that already used native quick replies", async () => {
+    const env = await connected();
+    quickReplyStatus = 400;
+    await addAuto(env, { source: "dm", name: "details", keyword: "details", dm: "Details: {{SKOOL_LINK}}" });
+    await addAuto(env, { source: "comment", keyword: "guide", dm: "More details?", quick_replies: "Yes > details\nLater" });
+    await post(env, comment("guide"));
+    expect(sent()).toHaveLength(2);
+    expect(sent()[0].quick_replies).toHaveLength(2);
+    expect(sent()[1].text).toContain("Reply SEND 1A for “Yes”.");
+    await post(env, dm("answered", { text: "SEND 1A" }));
+    expect(sent().slice(2)).toEqual([{ text: "Details: " + LINK }]);
+  });
+
+  it("ignores a typed reply to a subsequently disabled or republished flow", async () => {
+    const env = await connected();
+    refuseTemplatesToComments = true;
+    quickReplyStatus = 400;
+    const id = await addAuto(env, { source: "comment", keyword: "menu", dm: "Choose", next_title: "Next" });
+    await addStep(env, id, 0, { text: "Next step" });
+    await post(env, comment("menu"));
+    await env.DB.prepare("UPDATE triggers SET enabled=0 WHERE id=?").bind(id).run();
+    await post(env, dm("disabled", { text: "SEND 1" }));
+    await env.DB.prepare("UPDATE triggers SET enabled=1,published_at=? WHERE id=?").bind(Date.now()+1000, id).run();
+    await post(env, dm("republished", { text: "SEND 1" }));
+    expect(sends()).toHaveLength(3);
+  });
+
+  it("does not retry as plain text if the quick reply might already have been delivered", async () => {
+    const env = await connected();
+    refuseTemplatesToComments = true;
+    quickReplyStatus = 503;
+    await addAuto(env, { source: "comment", keyword: "menu", dm: "Choose", next_title: "Next" });
+    await post(env, comment("menu"));
+    await post(env, comment("menu"));
+    expect(sends()).toHaveLength(2);
+    expect(sent()[1].quick_replies).toHaveLength(1);
+    expect((await env.DB.prepare("SELECT status FROM comments WHERE comment_id='c1'").first<{status:string}>())?.status).toBe("unknown");
   });
 
   it("if Instagram refuses a template as a private reply, the comment still gets the text with the link", async () => {

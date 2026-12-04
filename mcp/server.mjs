@@ -460,7 +460,8 @@ export function createServer(call = connection(), readOnly = false) {
     (a) => post('/admin/flows/' + a.section, { lines: a.lines }),
     'live',
   );
-  const channel = z.enum(['telegram', 'messenger', 'whatsapp']);
+  const manualChannels = z.enum(['telegram', 'messenger', 'whatsapp']);
+  const channel = z.enum([...manualChannels.options, 'tiktok']);
   view(
     'channel_connections',
     'Check which optional channel credentials are configured.',
@@ -481,6 +482,9 @@ export function createServer(call = connection(), readOnly = false) {
     (a) => call('/admin/api/channels/page-comments', { method: 'POST', json: a }),
     'live',
   );
+  view('tiktok_live_conversations', 'Read conversation IDs and last-message times from the authorized TikTok business account.', {
+    type: z.enum(['SINGLE', 'STRANGER']).optional(), limit: paging.limit, cursor: z.number().int().nonnegative().optional(),
+  }, 'channels/tiktok-conversations');
   view('channel_rules', 'List additional channel keyword rules.', {}, 'channels/rules');
   view(
     'channel_inbox',
@@ -499,6 +503,8 @@ export function createServer(call = connection(), readOnly = false) {
       channel,
       keyword: z.string().min(1).max(200),
       reply: z.string().min(1).max(1000),
+      tiktok_opening: z.object({ question: z.string().min(1).max(40), button: z.string().min(1).max(20) }).optional()
+        .describe('TikTok only. Send an opening card and wait for its button tap before sending reply.'),
       enabled: z.boolean(),
       ...confirmation,
     },
@@ -509,7 +515,7 @@ export function createServer(call = connection(), readOnly = false) {
     'reply_on_channel',
     'Reply to a recent participant on Telegram, Messenger, or WhatsApp. Reuse the same UUID when retrying the same reply.',
     {
-      channel,
+      channel: manualChannels,
       contact: z.string().regex(/^\d+$/),
       text: z.string().min(1).max(1000),
       request_id: z.uuid(),
