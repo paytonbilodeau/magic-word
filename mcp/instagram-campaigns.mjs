@@ -15,6 +15,7 @@ export function registerInstagramCampaigns(tool, local, readOnly) {
     local_profile_selected: ready,
     read_only: readOnly,
     simulation_available: Boolean(local),
+    inbound_dm_operations: !ready ? [] : readOnly ? ['preview'] : ['preview', 'watch'],
     operations: !local ? [] : !ready ? ['simulate'] : readOnly ? ['simulate', 'preview', 'status'] : ['simulate', 'preview', 'status', 'start', 'watch', 'stop'],
     setup: !local
       ? 'Use local stdio MCP (npm run setup:ai), npm run instagram, or an owner-operated HTTPS MCP gateway with MAGICWORD_INSTAGRAM_RUNNER=1 on the machine with the Instagram connection. This endpoint has no local runner. Use status to check native webhooks.'

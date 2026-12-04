@@ -541,7 +541,7 @@ function card(n) {
     body.push(statsRow([[fmt(sent), "Sent"], [pct(st.opened || 0, sent), "Opened"], [pct(st.clicked || 0, sent), "Clicked"]]));
     d.bubbles.forEach(function (b) {
       body.push(h("div", { class: "bb" }, [h("div", { class: "tx" }, richText(b.text))].concat(b.buttons.map(function (x) {
-        return h("div", { class: "bt" }, [x.title || "Button", x.url !== undefined ? h("span", { icon: "link" }) : null, sent ? h("small", { text: "CTR " + pct(ports[x.id] || 0, sent) }) : null, x.url === undefined ? port(n.id, x.id) : null]);
+        return h("div", { class: "bt" }, [x.title || "Button", x.url !== undefined ? h("span", { icon: "link" }) : null, sent && !x.direct ? h("small", { text: "CTR " + pct(ports[x.id] || 0, sent) }) : null, x.url === undefined ? port(n.id, x.id) : null]);
       }))));
     });
     d.quick_replies.forEach(function (q) { body.push(h("div", { class: "qr" }, [q.title || "Quick reply", sent ? h("small", { text: pct(ports[q.id] || 0, sent) }) : null, port(n.id, q.id)])); });
@@ -976,10 +976,13 @@ function messageForm(n) {
     b.buttons.forEach(function (x, j) {
       g.appendChild(h("div", { class: "rw" }, [
         inp(x.title, function (v) { x.title = v; }, { maxlength: 20, placeholder: "Button title" }),
-        pick(x.url === undefined ? "next" : "url", { next: "Next step", url: "Open link" }, function (v) { if (v === "url") x.url = x.url || ""; else delete x.url; }),
+        pick(x.url === undefined ? "next" : x.direct ? "direct" : "url", { next: "Next step", url: "Open tracked link", direct: "Open website directly" }, function (v) {
+          if (v === "next") delete x.url; else x.url = x.url || "";
+          if (v === "direct") x.direct = true; else delete x.direct;
+        }),
         xBtn(function () { b.buttons.splice(j, 1); })
       ]));
-      if (x.url !== undefined) g.appendChild(inp(x.url, function (v) { x.url = v; }, { placeholder: "https://...  or {{SKOOL_LINK}}" }));
+      if (x.url !== undefined) g.appendChild(inp(x.url, function (v) { x.url = v; }, { placeholder: x.direct ? "https://your-website.com/offer" : "https://...  or {{SKOOL_LINK}}" }));
     });
     add(g, more("+ Add button", function () { b.buttons.push({ id: rid("b"), title: "", url: undefined }); }, b.buttons.length >= 3));
     out.push(g);

@@ -15,6 +15,10 @@ export function localInstagram(transport, selected, env) {
       const adapter = new InstagramTransport(path, {signal});
       if (!configured || adapter.origin !== selected.url || adapter.account !== account || adapter.owner !== handle.toLowerCase())
         throw Error('The selected Instagram profile changed. Reopen this MCP connection before running the campaign.');
+      if (action === 'dm_preview' || action === 'dm_watch') {
+        const { runInstagramInbound } = await import('../scripts/instagram-inbound.mjs');
+        return runInstagramInbound(action, args, {signal, transport: adapter, runnerDir: env.MAGICWORD_RUNNER_DIR});
+      }
       return runInstagramCampaign(action, args, {signal, transport: adapter, runnerDir: env.MAGICWORD_RUNNER_DIR});
     },
   };

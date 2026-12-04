@@ -89,6 +89,10 @@ export async function simulate(runInstagramCampaign) {
   const f = fixture('Prnt, please!'),
     db = openLedger(':memory:');
   f.graph.trigger.aliases = ['prnt'];
+  const destination = 'https://example.org/catalog';
+  const final = f.graph.nodes[2].data.bubbles[0];
+  final.text = 'Your print catalog is ready.';
+  final.buttons = [{ id: 'catalog', title: 'View catalog', url: destination, direct: true }];
   try {
     const args = { reel: f.reel, flow: f.flow },
       options = { transport: f.api, db, clock: f.clock, sleep: f.sleep };
@@ -106,7 +110,10 @@ export async function simulate(runInstagramCampaign) {
       options,
     );
     const result = await runInstagramCampaign('watch', { ...args, confirm: true, seconds: 9 }, options);
+    const delivered = f.api.calls[1]?.message.attachment?.payload;
     if (
+      delivered?.text !== final.text || delivered.buttons?.[0]?.type !== 'web_url' ||
+      delivered.buttons[0].url !== destination ||
       result.openings_accepted !== 1 ||
       result.deliveries_accepted !== 1 ||
       f.api.calls[0].message.attachment?.payload?.buttons?.[0]?.type !== 'postback'
@@ -117,6 +124,7 @@ export async function simulate(runInstagramCampaign) {
       external_requests: 0,
       matched_alias: preview.aliases[0],
       opening: 'attached_postback_button',
+      delivery_format: 'web_url',
       openings: result.openings_accepted,
       provider_messages_simulated: f.api.calls.length,
       deliveries: result.deliveries_accepted,

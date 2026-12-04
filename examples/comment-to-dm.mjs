@@ -33,9 +33,13 @@ try {
   const messages = graph.nodes.filter((node) => node.kind === 'message');
   messages[0].data.bubbles[0].text = 'Want the guide? Tap below.';
   messages[1].data.bubbles[0].text = 'Here is your guide.';
-  messages[1].data.bubbles[0].buttons[0].url = 'https://example.com/guide';
+  const guideButton = messages[1].data.bubbles[0].buttons[0];
+  Object.assign(guideButton, { title: 'Get the guide', url: 'https://example.com/guide', direct: true });
   await call('rename_flow', { id, name: 'Send the guide' });
   await call('save_draft', { id, graph });
+  const saved = await call('get_flow', { id });
+  const delivery = saved.graph.nodes.find((node) => node.id === messages[1].id);
+  assert.deepEqual(delivery.data.bubbles[0].buttons[0], guideButton);
   await call('publish_flow', { id, confirm: true });
   for (const text of ['GUIDE please', 'Workbook!', 'gUdIe']) {
     const match = await call('match_comment', { text, media_id });

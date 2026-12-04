@@ -9,6 +9,7 @@ import { lockNextPost, NEXT_POST, type Trigger } from "../src/comments";
 import { syncComments } from "../src/comment_sync";
 import { editorGraph } from "../src/graph";
 import * as db from "../src/db";
+import * as youtube from "../src/youtube-latest";
 import { ORIGIN, runDueFlows } from "../src/flows";
 import { graphStats, loadGraph, sanitize, type Graph } from "../src/graph";
 import worker from "../src/index";
@@ -640,5 +641,69 @@ describe("the published view: key metrics and the people behind them", () => {
     expect(b.graph.nodes.map((n) => n.id)).toContain("extra");
     expect(b.published!.nodes.map((n) => n.id)).not.toContain("extra");
     expect(b.published!.nodes.length).toBe(live.nodes.length);
+  });
+});
+
+describe("direct Instagram website buttons", () => {
+  it("publishes the direct destination, waits for the intended tap, and sends the clean website card once", async () => {
+    const env = await connected();
+    const id = await newAutomation(env, "comment");
+    const g = JSON.parse((await getT(env, id))!.draft!) as Graph;
+    const bubble = g.nodes.find(n => n.id === "m2")!.data.bubbles[0];
+    bubble.text = "Your catalog is ready.";
+    const url = "https://example.org/catalog?edition=2";
+    bubble.buttons = [{ id: "catalog", title: "View catalog", url, direct: true }];
+    const pub = await api(env, `/admin/flows/${id}/publish`, { graph: g });
+    expect(pub.status).toBe(200);
+    await post(env, comment("LINK"));
+    expect(sends()).toHaveLength(1);
+    expect(JSON.stringify(sent()[0])).not.toContain(url);
+    await post(env, tap("Send it", "b:1:send"));
+    await post(env, tap("Send it", "b:1:send"));
+    expect(sends()).toHaveLength(2);
+    expect(sent()[1]).toEqual({ attachment: { type: "template", payload: {
+      template_type: "button", text: bubble.text, buttons: [{ type: "web_url", title: "View catalog", url }],
+    } } });
+    expect(await env.DB.prepare("SELECT mid, url, urls FROM flow_sends WHERE id=2").first()).toEqual({ mid: "out-2", url: null, urls: null });
+  });
+
+  it.each(["ready", "unavailable", "wrong channel"])("resolves the latest watch URL before a signed-webhook delivery (%s)", async state => {
+    const env = await connected();
+    env.YOUTUBE_CHANNEL_ID = "UC" + "1".repeat(22);
+    const video = { channel_id: state === "wrong channel" ? "UC" + "2".repeat(22) : env.YOUTUBE_CHANNEL_ID,
+      id: "abcdefghijk", url: "https://www.youtube.com/watch?v=abcdefghijk" };
+    const lookup = vi.spyOn(youtube, "youtubeLatest").mockResolvedValue(Response.json(video, { status: state === "unavailable" ? 502 : 200 }));
+    try {
+      const id = await newAutomation(env, "comment");
+      const g = JSON.parse((await getT(env, id))!.draft!) as Graph;
+      const bubble = g.nodes.find(n => n.id === "m2")!.data.bubbles[0];
+      bubble.text = "Your video is ready.";
+      const selector = new URL("/youtube/latest", ORIGIN).href;
+      const other = "https://example.org/youtube/latest";
+      bubble.buttons = [{ id: "video", title: "Watch video", url: selector, direct: true },
+        { id: "other", title: "Another site", url: other, direct: true }, { id: "legacy", title: "Tracked", url: selector }];
+      expect((await api(env, `/admin/flows/${id}/publish`, { graph: g })).status).toBe(200);
+      await post(env, comment("LINK"));
+      expect(lookup).not.toHaveBeenCalled();
+      await post(env, tap("Send it", "b:1:send"));
+      expect(lookup).toHaveBeenCalledTimes(1);
+      if (state === "ready") {
+        expect(sent()[1].attachment.payload.buttons.map((b: {url:string}) => b.url))
+          .toEqual([video.url, other, ORIGIN + "/f/2/legacy"]);
+        const row = await env.DB.prepare("SELECT urls FROM flow_sends WHERE id=2").first<{urls:string}>();
+        expect(JSON.parse(row!.urls)).toEqual({legacy: selector});
+      } else {
+        expect(sends()).toHaveLength(1);
+        expect(await env.DB.prepare("SELECT status FROM flow_sends WHERE id=2").first()).toEqual({status: "failed"});
+      }
+    } finally { lookup.mockRestore(); }
+  });
+  it("refuses to publish unsafe direct website destinations", async () => {
+    const env = await connected();
+    const id = await newAutomation(env, "comment");
+    const g = JSON.parse((await getT(env, id))!.draft!) as Graph;
+    g.nodes.find(n => n.id === "m2")!.data.bubbles[0].buttons = [{ id: "site", title: "View site", url: "http://example.org/catalog", direct: true }];
+    expect((await api(env, `/admin/flows/${id}/publish`, { graph: g })).status).toBe(400);
+    expect(sends()).toHaveLength(0);
   });
 });

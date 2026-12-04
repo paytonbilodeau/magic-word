@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { atomic, expire, openLedger, status } from './instagram-ledger.mjs';
+import { isDirectWebsiteUrl, isWebsiteButtonText, resolveDirectWebsiteUrl, websiteButtonMessage } from '../src/instagram-website-button.mjs';
 import { matchesKeywords, normalizeAliases, normalizeKeyword } from '../src/keywords.mjs';
 import {
   check,
@@ -94,8 +95,8 @@ export function offerFromDraft(row, reel, flow) {
   const final = edge(opening, button.id),
     answer = bubble(final);
   check(
-    final.id !== opening.id && !answer.buttons?.length,
-    'Connect the opening button directly to a final text message.',
+    final.id !== opening.id && (answer.buttons?.length ?? 0) <= 1,
+    'Connect the opening button directly to one final message with at most one website button.',
   );
   const keyword = trigger.keyword.trim();
   const aliases = normalizeAliases(trigger.aliases === undefined ? [] : trigger.aliases, keyword);
@@ -107,8 +108,17 @@ export function offerFromDraft(row, reel, flow) {
     );
   }
   const links = answer.text.match(/https?:\/\/[^\s<>"]+/gi) || [];
-  check(links.length === 1, 'The final message must contain one HTTPS destination.');
-  const url = new URL(links[0]);
+  const website = answer.buttons?.[0];
+  if (website) {
+    check(
+      keys(website, ['id', 'title', 'url', 'direct']) && textValue(website.id, 100) &&
+      textValue(website.title, 20) && isDirectWebsiteUrl(website.url) && isWebsiteButtonText(answer.text),
+      'Use one website button with a title and direct HTTPS destination. Keep URLs out of the final message text.',
+    );
+  } else {
+    check(links.length === 1, 'The final message must contain one HTTPS destination.');
+  }
+  const url = new URL(website?.url ?? links[0]);
   check(
     url.protocol === 'https:' && url.hostname && !url.username && !url.password,
     'Use a public HTTPS destination without credentials.',
@@ -121,6 +131,10 @@ export function offerFromDraft(row, reel, flow) {
     opening: b.text,
     label: button.title,
     delivery: answer.text,
+    delivery_node: final.id,
+    destination: website?.url ?? links[0],
+    direct_website: website?.direct === true,
+    website_button: website ? { id: website.id, title: website.title, url: website.url } : null,
   };
 }
 
@@ -310,7 +324,15 @@ async function watch(db, api, c, args, opt) {
       db.prepare('UPDATE event SET checked=? WHERE scope=? AND comment=?').run(clock(), c.scope, e.comment);
       if (!reply || !reply.id || reply.at > clock() || clock() - reply.at >= day) continue;
       const seen = clock();
-      await dispatch(e.comment, 'delivery', 'text', { id: e.recipient }, { text: offer.delivery }, () => {
+      const website = offer.website_button;
+      let message = { text: offer.delivery };
+      if (website) {
+        const url = offer.direct_website
+          ? await resolveDirectWebsiteUrl(website.url, api.origin, () => api.host('/admin/api/youtube_latest_video'))
+          : website.url;
+        message = websiteButtonMessage(offer.delivery, website.title, url);
+      }
+      await dispatch(e.comment, 'delivery', website ? 'web_url' : 'text', { id: e.recipient }, message, () => {
         if (clock() - reply.at >= day) return false;
         return (
           db
@@ -495,6 +517,9 @@ export async function runInstagramCampaign(action, args = {}, options = {}) {
       opening: x.opening,
       button: x.label,
       delivery: x.delivery,
+      delivery_node: x.delivery_node,
+      destination: x.destination,
+      website_button: x.website_button,
       dispatch: false,
     };
   }

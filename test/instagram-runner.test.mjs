@@ -383,3 +383,96 @@ it('refuses shared aliases and skips a comment requesting two active offers even
   await f.call('watch', { confirm: true, seconds: 2 });
   expect(f.api.calls[0].recipient).toEqual({ comment_id: '6811' });
 });
+
+function finalWebsite(f) {
+  const bubble = f.graph.nodes[2].data.bubbles[0];
+  bubble.text = 'Your catalog is ready.';
+  bubble.buttons = [{ id: 'catalog', title: 'View catalog', url: 'https://example.org/catalog?edition=2', direct: true }];
+  return bubble;
+}
+
+it('previews and pins the direct website button and sends it once after a confirmed opening', async () => {
+  const f = setup();
+  const bubble = finalWebsite(f);
+  const website = bubble.buttons[0];
+  const preview = await f.call('preview');
+  expect(preview).toMatchObject({
+    delivery: bubble.text, delivery_node: 'b', destination: website.url,
+    website_button: { id: website.id, title: website.title, url: website.url }, dispatch: false,
+  });
+  await f.start();
+  await f.call('watch', { confirm: true, seconds: 3 });
+  expect(f.api.calls).toHaveLength(1);
+  expect(JSON.stringify(f.api.calls[0].message)).not.toContain('https://');
+  await f.call('watch', { confirm: true, seconds: 4 });
+  const final = f.api.calls[1];
+  expect(final.recipient).toEqual({ id: '7300' });
+  expect(final.message).toEqual({ attachment: { type: 'template', payload: {
+    template_type: 'button', text: bubble.text, buttons: [{ type: 'web_url', title: website.title, url: website.url }],
+  } } });
+  const result = await f.call('watch', { confirm: true, seconds: 4 });
+  expect(result.campaigns[0].attempts).toContainEqual({ stage: 'delivery', format: 'web_url', state: 'accepted', count: 1 });
+  expect(f.api.calls).toHaveLength(2);
+  website.url = 'https://example.org/changed';
+  expect((await f.call('preview')).pin).not.toBe(preview.pin);
+  await expect(f.call('watch', { confirm: true, seconds: 2 })).rejects.toThrow(/changed/);
+});
+
+it.each([new UnsupportedFormat('unsupported'), new Error('unknown')])('never resends a refused or uncertain final website button as visible text', async error => {
+  const f = setup();
+  finalWebsite(f);
+  const send = f.api.send.bind(f.api);
+  let attempts = 0;
+  f.api.send = (target, msg) => {
+    if (target.id) { attempts++; throw error; }
+    return send(target, msg);
+  };
+  await f.start();
+  await expect(f.call('watch', { confirm: true, seconds: 6 })).rejects.toThrow();
+  await f.call('watch', { confirm: true, seconds: 5 });
+  expect(attempts).toBe(1);
+  expect(f.api.calls).toHaveLength(1);
+});
+
+it('rejects final website buttons with an unsafe destination, multiple choices, or a raw link in the body', async () => {
+  for (const change of [
+    b => { b.buttons[0].url = 'http://example.org/x'; },
+    b => { b.buttons[0].url = 'https://user:password@example.org/x'; },
+    b => { b.buttons.push({ ...b.buttons[0], id: 'second' }); },
+    b => { b.text += ' https://example.org/other'; },
+    b => { b.buttons[0].title = 'A title far too long for an Instagram button'; },
+  ]) {
+    const f = setup();
+    change(finalWebsite(f));
+    await expect(f.call('preview')).rejects.toThrow();
+    expect(f.api.calls).toHaveLength(0);
+  }
+});
+
+it.each(['ready', 'bad receipt', 'legacy'])('resolves an owner latest-video button after its confirmed tap (%s)', async outcome => {
+  const f = setup();
+  const bubble = finalWebsite(f);
+  bubble.buttons[0].url = new URL('/youtube/latest', f.api.origin).href;
+  if (outcome === 'legacy') delete bubble.buttons[0].direct;
+  const expected = 'https://www.youtube.com/watch?v=abcdefghijk';
+  let lookups = 0;
+  f.api.host = async route => {
+    expect(route).toBe('/admin/api/youtube_latest_video');
+    lookups++;
+    return { id:'abcdefghijk', url:outcome === 'ready' ? expected : 'https://example.org/old', channel_id:'UC'+'1'.repeat(22) };
+  };
+  await f.start();
+  await f.call('watch', {confirm:true, seconds:3});
+  expect(lookups).toBe(0);
+  const watch = () => f.call('watch', {confirm:true, seconds:4});
+  if (outcome !== 'bad receipt') {
+    await watch();
+    await watch();
+    expect(f.api.calls).toHaveLength(2);
+    expect(f.api.calls[1].message.attachment.payload.buttons).toEqual([{type:'web_url',title:'View catalog',url: outcome === 'legacy' ? bubble.buttons[0].url : expected}]);
+  } else {
+    await expect(watch()).rejects.toThrow(/could not be verified/);
+    expect(f.api.calls).toHaveLength(1);
+  }
+  expect(lookups).toBe(outcome === 'legacy' ? 0 : 1);
+});

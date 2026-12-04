@@ -14,7 +14,7 @@ Claude Code, Codex and other assistants with terminal access can follow the [age
 
 ## Send a link after a button tap
 
-A reader comments GUIDE on a selected reel. They get a private message with an attached **Send me the guide** button. When they tap, Magic Word sends the link in the same chat. On Instagram Web the reader can type the button label. Give each offer its own keyword, button and destination.
+A reader comments GUIDE on a selected reel. They get a private message with an attached **Send me the guide** button. When they tap, Magic Word sends a **Get the guide** website button in the same chat. If the opening button is missing in the viewer’s Instagram client, they can type its label. Give each offer its own keyword, button and destination.
 
 An agent can run the whole sequence with a fictional account first:
 
@@ -24,6 +24,8 @@ npm run instagram -- simulate
 npm run --silent agent -- list
 ```
 
+For a labeled website button, put the destination on the button and keep the message text short. The visual editor and MCP support direct HTTPS destinations. A creator can reuse an offer across videos or prepare a separate one for a specific Reel.
+
 For an always-on Instagram campaign, connect Meta's signed webhook to your host. If you already have an authorized Instagram connection through Composio, an agent can run a listener on your computer using MCP or the CLI. The listener checks the selected reel and gives priority to people who have just received a button. [Set up the two-message sequence](docs/MCP.md#instagram-comment-button-and-link).
 
 ## Give one offer several keywords
@@ -31,6 +33,12 @@ For an always-on Instagram campaign, connect Meta's signed webhook to your host.
 Use one reply for the main word, its abbreviations and the typos you choose. For example, a guide can respond to `GUIDE`, `workbook` and `gudie`. Capitalization is handled automatically. The sample below exercises all three and checks that a longer, unrelated word does not trigger a reply.
 
 For an evergreen YouTube offer, use a separate word such as `LATEST`. On a configured host, `/youtube/latest` takes the viewer to the newest regular public video on the owner's channel. Each installation supplies its own channel and message destinations.
+
+## Use the same offer on Instagram and TikTok
+
+For a video on both platforms, “DM me GUIDE” works with an incoming keyword rule on each account. Creators with native keyword replies can run this without a host. Create the rule in each inbox and test it from a second account. Native replies can display a plain URL even when the editor previews a button.
+
+For a specific Instagram Reel, use “Comment GUIDE” once its comment flow is active. Magic Word can send an opening button, then a website button that opens the resource. TikTok treats a public comment and a DM as different events. Its Business Messaging API can privately answer selected high-intent comments on eligible accounts. A bare keyword in a public comment does not guarantee a reply. [Instagram button setup](docs/MCP.md#instagram-comment-button-and-link) · [TikTok setup and eligibility](docs/CHANNELS.md#tiktok-high-intent-comments-on-an-owned-video)
 
 ## One keyword and one private reply
 
