@@ -43,6 +43,7 @@ test('real stdio client operates the default offline store and reopens its data'
   });
   const names = (await c.listTools()).tools.map((t) => t.name);
   assert.ok(names.length >= 48);
+  assert.equal(c.getServerVersion().version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url))).version);
   assert.equal((await ok(c, 'status')).mode, 'demo');
   const campaign = await ok(c, 'instagram_campaign_capabilities');
   assert.deepEqual(campaign.operations, ['simulate']);

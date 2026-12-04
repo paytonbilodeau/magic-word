@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { registerInstagramCampaigns } from './instagram-campaigns.mjs';
 import { parseHTML } from 'linkedom';
+import metadata from '../package.json' with { type: 'json' };
 
 const id = z.number().int().positive();
 const lead = z.string().regex(/^(?:g:)?[0-9]+$/);
@@ -122,7 +123,7 @@ export function connection(env = process.env, request = globalThis.fetch) {
   };
 }
 export function createServer(call = connection(), readOnly = false, localCampaigns) {
-  const server = new McpServer({ name: 'magic-word', version: '0.3.0' });
+  const server = new McpServer({ name: 'magic-word', version: metadata.version });
   function tool(name, description, shape, run, mode = 'read') {
     if (readOnly && mode !== 'read') return;
     server.registerTool(

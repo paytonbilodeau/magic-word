@@ -1,5 +1,10 @@
 # Magic Word releases
 
+## 0.5.0
+
+- Eligible TikTok accounts can send one text DM when TikTok flags a high-intent comment on a selected owned video and the comment matches the creator’s keyword. The rule starts disabled. Activation requires TikTok Business Messaging approval, advanced account access and an enabled Comment-to-Message setting.
+- AI clients and the CLI can save video-specific rules and inspect provider receipts. Magic Word verifies the signed event against the owned video and records each attempt before sending. Q&A buttons remain available for inbound DMs. [Setup and eligibility](docs/CHANNELS.md#tiktok-high-intent-comments-on-an-owned-video)
+
 ## 0.4.0
 
 - A comment on a selected Instagram reel can open an attached reply button and deliver a link after the recipient responds. The optional local Instagram connector includes a foreground listener, a credential-free simulation and delivery timings.
